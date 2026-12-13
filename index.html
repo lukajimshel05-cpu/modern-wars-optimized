@@ -1,0 +1,99 @@
+<div id="lobby">
+  <canvas id="lobbyMap"></canvas>
+  <div class="grid"></div>
+  <div class="sweep"></div>
+
+  <div class="lbox">
+    <div class="tag">// GLOBAL CONFLICT SIMULATOR</div>
+    <h1>MODERN<br><span>WARS</span></h1>
+
+    <div id="mainMenu" class="menu">
+      <button id="btnPlay" class="mi" disabled>▶ NEW WAR</button>
+      <button id="btnHelp" class="mi">? HOW IT WORKS</button>
+    </div>
+
+    <div id="helpMenu" class="menu" style="display:none">
+      <ul class="how">
+        <li>Choose a tool: <b>SIDE A</b>, <b>SIDE B</b> or <b>NEUTRAL</b>.</li>
+        <li>Click countries on the world map to give them to that side.</li>
+        <li>Press <b>START WAR</b>. The sides fight automatically along land borders and across narrow seas.</li>
+        <li>Conquered land takes the colour of the conqueror.</li>
+        <li>A side wins when the other has no countries left.</li>
+        <li>Mouse wheel zooms at the cursor, drag moves the map.</li>
+      </ul>
+      <button id="btnHelpBack" class="back">← BACK</button>
+    </div>
+
+    <div id="lobbyMsg">Loading world map…</div>
+  </div>
+
+  <div class="llinks">
+    <a href="https://www.youtube.com/@karaqqa" target="_blank" rel="noopener">▶ YOUTUBE</a>
+    <a href="https://discord.gg/9BhtdYRDd" target="_blank" rel="noopener">💬 DISCORD</a>
+  </div>
+</div>
+
+<div id="wrap">
+  <header id="top">
+    <div id="title">MODERN <span>WARS</span></div>
+
+    <div id="score">
+      <div class="sc a"><b>SIDE A</b><span id="aStat">0 countries · 0</span></div>
+      <div id="balance"><div id="balA"></div><div id="balB"></div></div>
+      <div class="sc b"><b>SIDE B</b><span id="bStat">0 countries · 0</span></div>
+    </div>
+
+    <button id="btnMenu" class="b gray">☰ MENU</button>
+  </header>
+
+  <div id="main">
+    <div id="mapBox">
+      <canvas id="map"></canvas>
+
+      <div id="zoomCtl">
+        <button id="zIn" title="Zoom in">+</button>
+        <button id="zOut" title="Zoom out">−</button>
+        <button id="zReset" title="Reset view">⟲</button>
+      </div>
+      <div id="zoomHint">Scroll = zoom · Drag = move</div>
+
+      <div id="tip" class="hidden"></div>
+      <div id="overlay" class="hidden">
+        <div id="ovTitle"></div>
+        <div id="ovText"></div>
+        <button id="btnAgain" class="b green">NEW WAR</button>
+      </div>
+    </div>
+
+    <aside id="side">
+      <h3 class="ha">SIDE A</h3>
+      <div id="listA"></div>
+      <h3 class="hb">SIDE B</h3>
+      <div id="listB"></div>
+      <h3>LOG</h3>
+      <div id="log"></div>
+    </aside>
+  </div>
+
+  <div id="bar">
+    <div id="msg">Pick a tool, then click countries on the map.</div>
+
+    <div id="tools">
+      <button id="toolA" class="b tA on">SIDE A</button>
+      <button id="toolB" class="b tB">SIDE B</button>
+      <button id="toolN" class="b gray">NEUTRAL</button>
+      <button id="btnRandom" class="b gray">🎲 RANDOM</button>
+      <button id="btnClear" class="b gray">CLEAR</button>
+      <button id="btnStart" class="b green">START WAR ▶</button>
+    </div>
+
+    <div id="war" class="hidden">
+      <button id="btnPause" class="b blue">⏸ PAUSE</button>
+      <button id="spd1" class="b gray on">1x</button>
+      <button id="spd2" class="b gray">2x</button>
+      <button id="spd4" class="b gray">4x</button>
+      <button id="spd8" class="b gray">8x</button>
+      <button id="btnRestart" class="b gray">↺ RESTART</button>
+    </div>
+  </div>
+</div>
