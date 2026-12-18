@@ -1,15 +1,57 @@
-var COLS = 720, ROWS = 284, DL = 0.5, LON0 = -180, LAT1 = 84;var COLS = 720, ROWS = 284, DL = 0.5, LON0 = -180, LAT1 = 84;
-var CELL = 2, SS = 2, REACH = 5, TICK_MS = 300;
-var NAVY_SPEED = 3, MAX_FLEETS = 36;
+window.onerror = function (msg, src, line) {
+  var m = document.getElementById("lobbyMsg");
+  if (m) m.textContent = "⚠ JS error: " + msg + " (line " + line + ")";
+};
+
+// თუ HTML-ში რომელიმე ელემენტი აკლია, კოდი არ გაჩერდება
+var _stub = {
+  addEventListener: function () {},
+  classList: { add: function () {}, remove: function () {}, toggle: function () {}, contains: function () { return false; } },
+  style: {}, value: "", textContent: "", innerHTML: ""
+};
+
+/* =====================================================
+   გარჩევადობა: DL = უჯრის ზომა გრადუსებში
+   0.5 = ძველი (მსუბუქი), 0.25 = ორჯერ უფრო დეტალური
+   ===================================================== */
+var DL = 0.25;
+var K = 0.5 / DL;          // გარჩევადობის კოეფიციენტი (1 = ძველი)
+var KK = K * K;            // ფართობის კოეფიციენტი
+var COLS = Math.round(360 / DL), ROWS = Math.round(142 / DL), LON0 = -180, LAT1 = 84;
+var CELL = 2 / K, SS = 2, REACH = Math.round(5 * K), TICK_MS = 300;
+var NAVY_SPEED = Math.round(3 * K), MAX_FLEETS = 36;
+var ZMAX = 16;
 var N = COLS * ROWS;
+var NSIDES = 4;
+var SIDE_NAME = ["Neutral", "SIDE A", "SIDE B", "SIDE C", "SIDE D"];
+var SIDE_COL = ["#888888", "#4ea0f5", "#f05a5a", "#3fcf6a", "#f0b030"];
+var SIDE_HUE = [40, 212, 2, 135, 42];
+var CUSTOM_KEY = "mw_custom_v2";
 var TOPO_URLS = [
   "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json",
   "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json"
 ];
+var CITY_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_populated_places_simple.geojson";
+var globalCities = [];
+
+/* =====================================================
+   რეკლამა (რედაქტორის ველების განბლოკვა)
+   ADS_ENABLED = false  → რეკლამის გარეშე
+   ===================================================== */
+var ADS_ENABLED = true;
+var AD_SECONDS = 5;
+var EDIT_FIELDS = ["edPop", "edGdp", "edArmy", "edTech", "edMsl", "edRange", "edAdef"];
+
+/* =====================================================
+   აქ ჩასვი შენი რეკლამის ქსელის (SDK) გამოძახება.
+   თუ ეს ფუნქცია არსებობს, დემო რეკლამა აღარ გამოჩნდება.
+   onReward() გამოიძახე, როცა მომხმარებელმა რეკლამა ნახა;
+   onFail() — თუ დახურა ან რეკლამა ვერ ჩაიტვირთა.
+   ===================================================== */
 
 /* =====================================================
    ქვეყნების მონაცემები: [მოსახლეობა მლნ, მშპ მლრდ $]
-   (მიახლოებითი, ~2023; თავისუფლად შეცვალე)
+   (მიახლოებითი, ~2023; თამაშშივე შეგიძლია შეცვალო: ✎ EDIT)
    ===================================================== */
 var DATA = {
   "United States of America": [335, 27400], "China": [1412, 17800], "India": [1428, 3550],
@@ -85,7 +127,6 @@ var MIL = {
 
 /* =====================================================
    მსოფლიოს სამხედრო რეიტინგი (1 = ყველაზე ძლიერი)
-   (Global Firepower-ის მიახლოებით; შეცვალე რიგი სურვილისამებრ)
    ===================================================== */
 var RANK = [
   "United States of America", "Russia", "China", "India", "South Korea",
@@ -123,20 +164,24 @@ Object.keys(DATA).forEach(function (k) { LOOK[norm(k)] = DATA[k]; });
 Object.keys(MIL).forEach(function (k) { LOOKMIL[norm(k)] = MIL[k]; });
 RANK.forEach(function (n, i) { RANKIDX[norm(n)] = i + 1; });
 
-// სამხედრო ძალა რეიტინგის მიხედვით (1 = 12000)
 function rankPower(r) {
   if (r <= 10) return 12000 * Math.pow(0.93, r - 1);
   if (r <= 40) return 6250 * Math.pow(0.9, r - 10);
   return 265 * Math.pow(0.97, r - 40);
 }
 
-// მოსახლეობა → ჯარის მასა; რეიტინგი → საერთო ძალა; მშპ → ხარისხი/აღდგენა/ფლოტი
+function deriveMissiles(c) {
+  c.msl0 = Math.round(Math.min(400, 4 + c.power0 * 0.02 + c.gdp * 0.01));
+  c.mrange = (c.power0 >= 3000 ? 60 : (c.power0 >= 800 ? 36 : 20)) * K;
+  c.adef = Math.max(0.1, Math.min(0.75, 0.15 + 0.5 * (1 - Math.exp(-c.gdppc / 25000))));
+}
+
 function applyStats(c) {
   var key = norm(c.name);
   if (ALIAS[key]) key = ALIAS[key];
   var d = LOOK[key], pop, gdp;
   if (d) { pop = d[0]; gdp = d[1]; }
-  else { pop = Math.max(0.2, c.n0 * 0.01); gdp = pop * 3; }
+  else { pop = Math.max(0.2, c.n0 * 0.01 / KK); gdp = pop * 3; }
   c.pop = pop;
   c.gdp = gdp;
   c.gdppc = gdp / pop * 1000;
@@ -158,6 +203,54 @@ function applyStats(c) {
     else { c.troops0 = Math.round(mpop); }
     c.power0 = P2;
   }
+  deriveMissiles(c);
+}
+
+function autoFromEconomy(c) {
+  c.gdppc = c.gdp / Math.max(0.001, c.pop) * 1000;
+  var techGdp = 0.5 + 0.75 * (1 - Math.exp(-c.gdppc / 30000));
+  var mpop = Math.max(25, 12 * Math.pow(c.pop, 0.95) * c.mil);
+  c.tech = techGdp;
+  c.troops0 = Math.round(mpop);
+  c.power0 = c.troops0 * c.tech;
+  deriveMissiles(c);
+}
+
+/* ---------- შენახული ცვლილებები ---------- */
+
+function loadCustomAll() {
+  try {
+    var s = localStorage.getItem(CUSTOM_KEY);
+    return s ? JSON.parse(s) : {};
+  } catch (e) { return {}; }
+}
+function saveCustomAll(d) {
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(d)); } catch (e) {}
+}
+function snapDef(c) {
+  return { pop: c.pop, gdp: c.gdp, troops0: c.troops0, tech: c.tech, msl0: c.msl0, mrange: c.mrange, adef: c.adef };
+}
+function toSaved(c) {
+  return {
+    pop: c.pop, gdp: c.gdp, troops0: c.troops0, tech: c.tech, msl0: c.msl0,
+    rangeKm: Math.round(c.mrange * 55 / K), adef: c.adef
+  };
+}
+function validOverride(o) {
+  return o && isFinite(o.pop) && isFinite(o.gdp) && isFinite(o.troops0) &&
+    isFinite(o.tech) && isFinite(o.msl0) && isFinite(o.rangeKm) && isFinite(o.adef);
+}
+function applyOverride(c, o) {
+  c.pop = o.pop;
+  c.gdp = o.gdp;
+  c.gdppc = c.gdp / Math.max(0.001, c.pop) * 1000;
+  c.troops0 = o.troops0;
+  c.tech = o.tech;
+  c.msl0 = o.msl0;
+  c.mrange = o.rangeKm * K / 55;
+  c.adef = o.adef;
+  c.power0 = c.troops0 * c.tech;
+  c.edited = true;
 }
 
 function fmtPop(m) {
@@ -186,16 +279,17 @@ var threat = new Int32Array(512);
 var allyCount = new Int16Array(512);
 var allyMat = new Uint8Array(512 * 512);
 var attMat = new Uint8Array(512 * 512);
-var landList = [], countries = [], tg = [];
+var landList = [], countries = [], tg = [], tsrc = [];
 var coastCells = [], coastOf = [];
 
 var DR = [-1, -1, -1, 0, 0, 1, 1, 1];
 var DC = [-1, 0, 1, -1, 1, -1, 0, 1];
 
+var R8 = Math.round(8 * K);
 var NEAR8 = [];
 (function () {
-  for (var dr = -8; dr <= 8; dr++) {
-    for (var dc = -8; dc <= 8; dc++) {
+  for (var dr = -R8; dr <= R8; dr++) {
+    for (var dc = -R8; dc <= R8; dc++) {
       if (dr || dc) NEAR8.push([dr, dc]);
     }
   }
@@ -204,8 +298,8 @@ var NEAR8 = [];
 
 var cv = document.getElementById("map");
 var ctx = cv.getContext("2d");
-cv.width = COLS * CELL;
-cv.height = ROWS * CELL;
+cv.width = Math.round(COLS * CELL);
+cv.height = Math.round(ROWS * CELL);
 var base = document.createElement("canvas");
 base.width = cv.width * SS;
 base.height = cv.height * SS;
@@ -216,18 +310,25 @@ var view = { z: 1, x: 0, y: 0 };
 var pdrag = null;
 
 var phase = "setup";          // setup | war | over
-var tool = 1;                 // 1 = A, 2 = B, 0 = neutral
+var tool = 1;                 // 1..4 = მხარეები, 0 = ნეიტრალური, 9 = რედაქტორი
 var paused = false, speed = 1, acc = 0, lastTs = 0;
 var hoverK = -1, hoverCells = [];
 var flashes = [], frontList = [], pending = [];
 var noFront = 0, tickCount = 0, logLines = [];
 var lobbyOpen = true;
+var activeSides = [false, false, false, false, false];
+var edK = -1;
 
-// ფლოტი და მოკავშირეები
-var fleets = [], navalFx = [], arcs = [], shots = [];
-var fleetId = 0, bfsBudget = 3, lastAidLog = -99, lastJointLog = -99;
+// ფლოტი, რაკეტები და მოკავშირეები
+var fleets = [], navalFx = [], arcs = [], shots = [], rockets = [];
+var fleetId = 0, bfsBudget = 3, lastAidLog = -99, lastJointLog = -99, lastMslLog = {};
 
-function el(id) { return document.getElementById(id); }
+// რეკლამა
+var adUnlocked = {};
+var adBusy = false, adTimer = null;
+
+function el(id) { return document.getElementById(id) || _stub; }
+function rawEl(id) { return document.getElementById(id); }
 function setMsg(t) { el("msg").textContent = t; }
 function addLog(t) {
   logLines.unshift(t);
@@ -241,8 +342,7 @@ function armyCap(c) { return c.troops0 * 1.5 + 20; }
 
 function colorFor(k, s) {
   var v = (k * 7) % 18;
-  if (s === 1) return "hsl(212,72%," + (36 + v) + "%)";
-  if (s === 2) return "hsl(2,72%," + (38 + v) + "%)";
+  if (s >= 1 && s <= NSIDES) return "hsl(" + SIDE_HUE[s] + ",72%," + (36 + v) + "%)";
   return "hsl(" + (40 + (k * 13) % 40) + ",9%," + (28 + v) + "%)";
 }
 
@@ -289,7 +389,6 @@ function decodeTopo(topo) {
   return out;
 }
 
-// 180° მერიდიანის გადაკვეთის გასწორება
 function unwrapRing(ring) {
   var out = [], off = 0, prev = ring[0][0];
   for (var i = 0; i < ring.length; i++) {
@@ -361,6 +460,8 @@ function buildWorld(topo) {
   owner.fill(-1);
   countries = [];
   tg = [];
+  tsrc = [];
+  var custom = loadCustomAll();
 
   decodeTopo(topo).forEach(function (f) {
     if (f.name === "Antarctica" || f.name === "Fr. S. Antarctic Lands") return;
@@ -369,12 +470,17 @@ function buildWorld(topo) {
     if (!cnt) return;
     var c = {
       name: f.name, cells: cnt, n0: cnt, sx: 0, sy: 0, sx0: 0, sy0: 0,
-      army: 0, side: 0, alive: true, color: "#777", shield: 0, surge: 0,
-      pop: 1, gdp: 3, gdppc: 3000, tech: 0.6, mil: 1, troops0: 25, rank: 0, power0: 10
+      army: 0, side: 0, alive: true, color: "#777", shield: 0, surge: 0, disrupt: 0,
+      pop: 1, gdp: 3, gdppc: 3000, tech: 0.6, mil: 1, troops0: 25, rank: 0, power0: 10,
+      msl0: 5, mrange: 20 * K, adef: 0.2, missiles: 0, edited: false, def: null, cities: []
     };
     applyStats(c);
+    c.def = snapDef(c);
+    var saved = custom[c.name];
+    if (validOverride(saved)) applyOverride(c, saved);
     countries.push(c);
     tg.push([]);
+    tsrc.push([]);
   });
 
   landList = [];
@@ -415,6 +521,7 @@ function loadWorld(i) {
       el("lobbyMsg").textContent = "Building the map…";
       setTimeout(function () {
         buildWorld(topo);
+        loadCitiesData();
         drawBase();
         dirty = false;
         paintLobbyMap();
@@ -427,10 +534,108 @@ function loadWorld(i) {
 }
 
 function paintLobbyMap() {
-  var lc = el("lobbyMap");
+  var lc = rawEl("lobbyMap");
+  if (!lc) return;
   lc.width = cv.width;
   lc.height = cv.height;
   lc.getContext("2d").drawImage(base, 0, 0, lc.width, lc.height);
+}
+
+/* ---------- ქალაქები ---------- */
+
+function cellFromLonLat(lon, lat) {
+  var c = Math.round((lon - LON0) / DL - 0.5);
+  var r = Math.round((LAT1 - lat) / DL - 0.5);
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return -1;
+  var i = r * COLS + c;
+  if (land[i]) return i;
+  for (var q = 0; q < NEAR8.length && q < 200; q++) {
+    var rr = r + NEAR8[q][0], cc = c + NEAR8[q][1];
+    if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+    var j = rr * COLS + cc;
+    if (land[j]) return j;
+  }
+  return -1;
+}
+
+function loadCitiesData() {
+  fetch(CITY_URL)
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (gj) {
+      if (!gj || !gj.features) return;
+      globalCities.length = 0;
+      countries.forEach(function (c) { c.cities = []; });
+      gj.features.forEach(function (f) {
+        if (!f.geometry || f.geometry.type !== "Point") return;
+        var lon = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
+        var cell = cellFromLonLat(lon, lat);
+        if (cell < 0) return;
+        var k = owner[cell];
+        if (k < 0 || !countries[k]) return;
+        var p = f.properties || {};
+        var cap = p.adm0cap === 1 || /capital/i.test(p.featurecla || "");
+        var city = { cell: cell, pop: p.pop_max || p.POP_MAX || 0, cap: !!cap };
+        countries[k].cities.push(city);
+        globalCities.push(city);
+      });
+      countries.forEach(function (c) {
+        c.cities.sort(function (a, b) {
+          return (b.cap ? 1e15 : 0) + b.pop - ((a.cap ? 1e15 : 0) + a.pop);
+        });
+        if (c.cities.length > 16) c.cities.length = 16;
+      });
+      dirty = true;
+    })
+    .catch(function () { /* ქალაქების გარეშეც თამაში მუშაობს */ });
+}
+
+function centroidCell(k) {
+  var c = countries[k];
+  var r = Math.max(0, Math.min(ROWS - 1, Math.round(c.sy / Math.max(1, c.cells))));
+  var cc = Math.max(0, Math.min(COLS - 1, Math.round(c.sx / Math.max(1, c.cells))));
+  return r * COLS + cc;
+}
+
+function bakeScorch(cell) {
+  var g = bctx;
+  g.setTransform(SS, 0, 0, SS, 0, 0);
+  var r = (cell / COLS) | 0, c = cell - r * COLS;
+  var rad = Math.max(1, Math.round(1.6 * K));
+  for (var dr = -rad; dr <= rad; dr++) {
+    for (var dc = -rad; dc <= rad; dc++) {
+      var dist = Math.abs(dr) + Math.abs(dc);
+      if (dist > rad * 1.4) continue;
+      var rr = r + dr, cc = c + dc;
+      if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+      var j = rr * COLS + cc;
+      if (!land[j]) continue;
+      var a = Math.max(0.12, 0.55 * (1 - dist / (rad * 1.4 + 0.001)));
+      g.fillStyle = "rgba(15,10,8," + a + ")";
+      g.fillRect(cc * CELL, rr * CELL, CELL, CELL);
+    }
+  }
+}
+
+function drawCities() {
+  if (!globalCities.length) return;
+  var capR = Math.max(1.1, 3.4 / Math.pow(view.z, 0.5));
+  var cityR = Math.max(0.6, 1.5 / Math.pow(view.z, 0.5));
+  for (var i = 0; i < globalCities.length; i++) {
+    var ci = globalCities[i];
+    if (!land[ci.cell]) continue;
+    var r = (ci.cell / COLS) | 0, cc = ci.cell - r * COLS;
+    var x = (cc + 0.5) * CELL, y = (r + 0.5) * CELL;
+    ctx.beginPath();
+    ctx.arc(x, y, ci.cap ? capR : cityR, 0, Math.PI * 2);
+    ctx.fillStyle = ci.cap ? "#ffffff" : "rgba(255,255,255,0.72)";
+    ctx.fill();
+    if (ci.cap) {
+      var ok = owner[ci.cell];
+      ctx.lineWidth = 0.7 / Math.sqrt(view.z);
+      ctx.strokeStyle = ok >= 0 ? countries[ok].color : "#fff";
+      ctx.stroke();
+    }
+  }
 }
 
 /* ---------- ხატვა: ძირითადი ფენა ---------- */
@@ -453,10 +658,10 @@ function edgeSegs(i, bp, cp) {
 }
 
 function strokePaths(g, bp, cp) {
-  g.lineWidth = 0.7;
+  g.lineWidth = Math.max(0.5, 0.35 * CELL);
   g.strokeStyle = "rgba(0,0,0,0.65)";
   g.stroke(bp);
-  g.lineWidth = 0.5;
+  g.lineWidth = Math.max(0.4, 0.25 * CELL);
   g.strokeStyle = "rgba(255,255,255,0.28)";
   g.stroke(cp);
 }
@@ -481,7 +686,6 @@ function drawBase() {
   strokePaths(g, bp, cp);
 }
 
-// ცვლილების შემდეგ მხოლოდ შეცვლილი უჯრების გადახატვა
 function repaintCells(list) {
   stampN++;
   var set = [];
@@ -514,13 +718,13 @@ function repaintCells(list) {
 /* ---------- ზუმი ---------- */
 
 function clampView() {
-  view.z = Math.max(1, Math.min(12, view.z));
+  view.z = Math.max(1, Math.min(ZMAX, view.z));
   view.x = Math.min(0, Math.max(cv.width * (1 - view.z), view.x));
   view.y = Math.min(0, Math.max(cv.height * (1 - view.z), view.y));
 }
 
 function zoomAt(sx, sy, f) {
-  var nz = Math.max(1, Math.min(12, view.z * f));
+  var nz = Math.max(1, Math.min(ZMAX, view.z * f));
   if (nz === view.z) return;
   var wx = (sx - view.x) / view.z, wy = (sy - view.y) / view.z;
   view.z = nz;
@@ -531,8 +735,6 @@ function zoomAt(sx, sy, f) {
 
 /* =====================================================
    ფლოტი: ტიპები, შემადგენლობა
-   CV = ავიამზიდი, DD = გამანადგურებელი,
-   SS = წყალქვეშა ნავი, LS = სადესანტო გემი
    ===================================================== */
 
 var TYPES = ["CV", "DD", "SS", "LS"];
@@ -628,7 +830,7 @@ function addShot(a, b, kind) {
   if (shots.length > 300) shots.splice(0, shots.length - 300);
 }
 
-/* ---------- ხატვა: ფლოტი, რკალები, ეფექტები ---------- */
+/* ---------- ხატვა: ფლოტი, რაკეტები, რკალები, ეფექტები ---------- */
 
 function drawFleets(now) {
   var lw = 1 / Math.sqrt(view.z);
@@ -668,23 +870,23 @@ function drawFleets(now) {
     ctx.lineTo(-sz * 0.35, 0);
     ctx.lineTo(-sz * 0.7, -sz * 0.6);
     ctx.closePath();
-    ctx.fillStyle = f.side === 1 ? "#4ea0f5" : "#f05a5a";
+    ctx.fillStyle = SIDE_COL[f.side] || "#888";
     ctx.fill();
     ctx.lineWidth = lw;
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
 
-    if (cntType(f, "CV")) {                       // ავიამზიდი: თეთრი წრე
+    if (cntType(f, "CV")) {
       ctx.beginPath();
       ctx.arc(sz * 0.05, 0, sz * 0.26, 0, Math.PI * 2);
       ctx.fillStyle = "#fff";
       ctx.fill();
     }
-    if (cntType(f, "LS")) {                       // სადესანტო: კვადრატი
+    if (cntType(f, "LS")) {
       ctx.fillStyle = "#ffd45c";
       ctx.fillRect(-sz * 0.62, -sz * 0.16, sz * 0.3, sz * 0.32);
     }
-    if (cntType(f, "SS")) {                       // წყალქვეშა: ბნელი წერტილი
+    if (cntType(f, "SS")) {
       ctx.beginPath();
       ctx.arc(-sz * 0.25, 0, sz * 0.12, 0, Math.PI * 2);
       ctx.fillStyle = "#0a1a2a";
@@ -692,7 +894,6 @@ function drawFleets(now) {
     }
     ctx.restore();
 
-    // ჯანმრთელობის ზოლი
     var hf = fleetHp(f) / Math.max(1, fleetMax(f));
     var bw = sz * 2, bh = Math.max(1.2 * lw, sz * 0.2);
     ctx.fillStyle = "rgba(0,0,0,0.7)";
@@ -723,6 +924,48 @@ function drawShots(now) {
       ctx.fillStyle = "rgba(255,240,120," + (1 - p * 0.5) + ")";
       ctx.fill();
     }
+  });
+}
+
+function msPoint(m, u) {
+  var dx = m.x2 - m.x1, dy = m.y2 - m.y1;
+  var len = Math.sqrt(dx * dx + dy * dy);
+  var mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2 - len * 0.25;
+  var a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, c = u * u;
+  return { x: a * m.x1 + b * mx + c * m.x2, y: a * m.y1 + b * my + c * m.y2 };
+}
+
+function drawRockets(now) {
+  rockets = rockets.filter(function (m) { return now - m.t0 < m.dur + 200; });
+  var lw = 1.6 / Math.sqrt(view.z);
+  rockets.forEach(function (m) {
+    var p = (now - m.t0) / m.dur;
+    if (p < 0 || p > 1) return;
+    if (m.ic && p > 0.62) return;
+    var steps = 6, pts = [], i;
+    for (i = 0; i <= steps; i++) {
+      pts.push(msPoint(m, Math.max(0, p - 0.16 * (1 - i / steps))));
+    }
+    ctx.lineWidth = lw * 1.8;
+    ctx.strokeStyle = "rgba(255,120,40,0.35)";
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = "rgba(255,230,160,0.95)";
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    var h = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, 2.4 / Math.sqrt(view.z), 0, Math.PI * 2);
+    ctx.fillStyle = SIDE_COL[m.side] || "#fff";
+    ctx.fill();
+    ctx.lineWidth = 0.8 / Math.sqrt(view.z);
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
   });
 }
 
@@ -757,6 +1000,7 @@ function drawFx(now) {
   navalFx = navalFx.filter(function (f) { return now - f.t < 700; });
   navalFx.forEach(function (f) {
     var p = (now - f.t) / 700;
+    if (p < 0) return;
     ctx.beginPath();
     ctx.arc(f.x, f.y, (2 + f.size * p) / Math.pow(view.z, 0.4), 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(" + f.col + "," + (0.9 * (1 - p)) + ")";
@@ -768,7 +1012,7 @@ function drawFx(now) {
 function addFx(cell, col, size) {
   var r = (cell / COLS) | 0, c = cell - r * COLS;
   navalFx.push({ x: (c + 0.5) * CELL, y: (r + 0.5) * CELL, t: performance.now(), col: col, size: size });
-  if (navalFx.length > 220) navalFx.splice(0, navalFx.length - 220);
+  if (navalFx.length > 320) navalFx.splice(0, navalFx.length - 320);
 }
 
 /* ---------- ხატვა: დინამიკა ---------- */
@@ -793,7 +1037,7 @@ function render() {
       i = hoverCells[n];
       r = (i / COLS) | 0;
       c = i - r * COLS;
-      ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
+      ctx.fillRect(c * CELL, r * CELL, CELL + 0.06, CELL + 0.06);
     }
   }
 
@@ -803,7 +1047,7 @@ function render() {
       i = frontList[n];
       r = (i / COLS) | 0;
       c = i - r * COLS;
-      if (((r + c) & 1) === 0) ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
+      if (((r + c) & 1) === 0) ctx.fillRect(c * CELL - 0.3, r * CELL - 0.3, CELL + 0.6, CELL + 0.6);
     }
   }
 
@@ -814,15 +1058,16 @@ function render() {
     i = flashes[n].i;
     r = (i / COLS) | 0;
     c = i - r * COLS;
-    ctx.fillRect(c * CELL - 1, r * CELL - 1, CELL + 2, CELL + 2);
+    ctx.fillRect(c * CELL - 0.5, r * CELL - 0.5, CELL + 1, CELL + 1);
   }
 
   drawArcs(now);
   drawShots(now);
+  drawRockets(now);
   drawFx(now);
+  drawCities();
   drawFleets(now);
 
-  // ქვეყნების სახელები (ეკრანის კოორდინატებში)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   var rect = cv.getBoundingClientRect();
   if (rect.width > 0) {
@@ -833,7 +1078,7 @@ function render() {
     ctx.font = "bold " + Math.round(10 * scale) + "px Arial";
     for (n = 0; n < countries.length; n++) {
       var ct = countries[n];
-      if (!ct.alive || ct.cells < 4) continue;
+      if (!ct.alive || ct.cells < 4 * KK) continue;
       var w = Math.sqrt(ct.cells) * CELL * view.z;
       if (w < (ct.name.length * 2.2 + 10) * scale) continue;
       var x = (ct.sx / ct.cells + 0.5) * CELL * view.z + view.x;
@@ -846,7 +1091,6 @@ function render() {
       ctx.fillText(ct.name, x, y);
     }
 
-    // ფლოტის შემადგენლობა (ახლოს მიზუმებისას)
     if (view.z >= 2.2) {
       ctx.font = "bold " + Math.round(9 * scale) + "px Arial";
       for (n = 0; n < fleets.length; n++) {
@@ -859,7 +1103,7 @@ function render() {
         ctx.lineWidth = 3 * scale;
         ctx.strokeStyle = "rgba(0,0,0,0.85)";
         ctx.strokeText(txt, fx, fy);
-        ctx.fillStyle = fl.side === 1 ? "#9fd0ff" : "#ffb0b0";
+        ctx.fillStyle = SIDE_COL[fl.side] || "#fff";
         ctx.fillText(txt, fx, fy);
       }
     }
@@ -870,7 +1114,7 @@ function render() {
 
 function rebuildTargets() {
   var k, n, i, r, c, d, s, o, oj, so;
-  for (k = 0; k < tg.length; k++) tg[k].length = 0;
+  for (k = 0; k < tg.length; k++) { tg[k].length = 0; tsrc[k].length = 0; }
   threat.fill(0);
   allyMat.fill(0);
   attMat.fill(0);
@@ -893,12 +1137,13 @@ function rebuildTargets() {
           if (oj !== o) {
             var sj = sideArr[oj];
             if (sj === so) {
-              allyMat[o * 512 + oj] = 1;               // მოკავშირე მეზობელი
+              allyMat[o * 512 + oj] = 1;
             } else if (sj !== 0) {
               tg[o].push(j);
+              tsrc[o].push(i);
               threat[oj]++;
-              attMat[oj * 512 + o] = 1;                 // o თავს ესხმის oj-ს
-              if (frontList.length < 3000 && (n & 3) === 0) frontList.push(j);
+              attMat[oj * 512 + o] = 1;
+              if (frontList.length < 4000 && (n & 3) === 0) frontList.push(j);
             }
           }
           break;
@@ -918,7 +1163,6 @@ function rebuildTargets() {
   }
 }
 
-// რამდენი მოკავშირე უტევს იმავე მტერს ერთდროულად
 function coordOf(a, d) {
   var cnt = 0, s = sideArr[a];
   for (var m = 0; m < countries.length; m++) {
@@ -950,7 +1194,7 @@ function conquerSim(k, t) {
   D.sx -= c; D.sy -= r;
   pending.push(t);
   flashes.push({ i: t, t: performance.now() });
-  if (flashes.length > 2500) flashes.splice(0, flashes.length - 2500);
+  if (flashes.length > 2500 * KK) flashes.splice(0, flashes.length - 2500 * KK);
 
   if (D.cells <= 0) {
     D.alive = false;
@@ -958,6 +1202,192 @@ function conquerSim(k, t) {
     addLog("☠ " + D.name + " was eliminated by " + A.name);
   } else if (D.cells === Math.floor(D.n0 / 2)) {
     addLog("⚠ " + D.name + " lost half of its land");
+  }
+}
+
+/* ---------- სიმულაცია: რაკეტები ---------- */
+
+function jitterEnemyCell(t0, side, rad) {
+  var r0 = (t0 / COLS) | 0, c0 = t0 - r0 * COLS;
+  rad = Math.max(1, Math.round(rad));
+  for (var a = 0; a < 8; a++) {
+    var rr = r0 + ((Math.random() * (2 * rad + 1)) | 0) - rad;
+    var cc = c0 + ((Math.random() * (2 * rad + 1)) | 0) - rad;
+    if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+    var j = rr * COLS + cc;
+    if (land[j]) {
+      var so = sideArr[owner[j]];
+      if (so !== 0 && so !== side && countries[owner[j]].alive) return j;
+    }
+  }
+  return -1;
+}
+
+function launchSite(k, t) {
+  var A = countries[k], ports = coastOf[k];
+  var cr = Math.max(0, Math.min(ROWS - 1, Math.round(A.sy / Math.max(1, A.cells))));
+  var cc = Math.max(0, Math.min(COLS - 1, Math.round(A.sx / Math.max(1, A.cells))));
+  var cen = cr * COLS + cc;
+  var best = cen, bd = cheb(cen, t);
+  for (var n = 0; n < 10 && ports.length; n++) {
+    var p = ports[(Math.random() * ports.length) | 0];
+    var d = cheb(p, t);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return { cell: best, d: bd };
+}
+
+function launchRocket(src, tcell, jitter, ic, side, delay, dur) {
+  var sr = (src / COLS) | 0, sc = src - sr * COLS;
+  var tr = (tcell / COLS) | 0, tc = tcell - tr * COLS;
+  var jr = tr + (jitter ? Math.round((Math.random() * 5 - 2) * K) : 0);
+  var jc = tc + (jitter ? Math.round((Math.random() * 5 - 2) * K) : 0);
+  var now = performance.now();
+  var m = {
+    x1: (sc + 0.5) * CELL, y1: (sr + 0.5) * CELL,
+    x2: (jc + 0.5) * CELL, y2: (jr + 0.5) * CELL,
+    t0: now + delay, dur: dur, ic: ic, side: side
+  };
+  rockets.push(m);
+  if (rockets.length > 260) rockets.splice(0, rockets.length - 260);
+  if (ic) {
+    var ip = msPoint(m, 0.62);
+    navalFx.push({ x: ip.x, y: ip.y, t: m.t0 + dur * 0.62, col: "255,255,255", size: 6 });
+  } else {
+    navalFx.push({ x: m.x2, y: m.y2, t: m.t0 + dur, col: "255,90,40", size: 12 });
+  }
+}
+
+function salvoDur(src, t) {
+  var sr = (src / COLS) | 0, sc = src - sr * COLS;
+  var tr = (t / COLS) | 0, tc = t - tr * COLS;
+  var dist = Math.max(1, Math.sqrt((tr - sr) * (tr - sr) + (tc - sc) * (tc - sc)));
+  return 500 + dist * 28 / K;
+}
+
+function fireSalvo(k, src, t, n) {
+  var A = countries[k], dk = owner[t];
+  if (dk < 0) return;
+  var D = countries[dk];
+  if (!D.alive || sideArr[dk] === 0 || sideArr[dk] === sideArr[k]) return;
+
+  var adef = Math.min(0.9, D.adef + 0.05 * Math.min(3, allyCount[dk]));
+  var hitsN = 0, icpt = 0, dur = salvoDur(src, t);
+  for (var i = 0; i < n; i++) {
+    var ic = Math.random() < adef;
+    if (ic) icpt++; else hitsN++;
+    launchRocket(src, t, true, ic, A.side, i * 90, dur);
+  }
+  A.missiles = Math.max(0, A.missiles - n);
+
+  var dmg = 0;
+  if (hitsN) {
+    dmg = hitsN * (2 + 0.004 * D.army) * (0.8 + 0.4 * Math.min(1.5, A.tech));
+    D.army = Math.max(0, D.army - dmg);
+    D.disrupt = 3;
+    var scorchCell = t;
+    setTimeout(function () { bakeScorch(scorchCell); }, dur + 60);
+  }
+  if (n >= 3 && tickCount - (lastMslLog[k] === undefined ? -99 : lastMslLog[k]) > 6) {
+    lastMslLog[k] = tickCount;
+    addLog("🚀 " + A.name + " fired " + n + " missiles at " + D.name + ": " + hitsN + " hit, " +
+      icpt + " intercepted (−" + Math.round(dmg) + "k troops)");
+  }
+}
+
+// მიწისზედა დარტყმა: ძებნის მტრის ქალაქებს მანძილის ფარგლებში, საზღვრის გარეშე
+function missileGround(k, n) {
+  var A = countries[k];
+  var sites = [centroidCell(k)];
+  var ports = coastOf[k];
+  for (var p = 0; p < Math.min(6, ports.length); p++) {
+    sites.push(ports[(Math.random() * ports.length) | 0]);
+  }
+
+  var pool = [], total = 0;
+  for (var ci = 0; ci < countries.length; ci++) {
+    if (ci === k) continue;
+    var D = countries[ci];
+    if (!D.alive || sideArr[ci] === 0 || sideArr[ci] === sideArr[k]) continue;
+    var targets = (D.cities && D.cities.length) ? D.cities : [{ cell: centroidCell(ci), pop: 0, cap: false }];
+    for (var ti = 0; ti < targets.length; ti++) {
+      var tc = targets[ti].cell;
+      var bd = Infinity;
+      for (var si = 0; si < sites.length; si++) {
+        var d = cheb(sites[si], tc);
+        if (d < bd) bd = d;
+      }
+      if (bd <= A.mrange) {
+        var w = 1 + Math.log10(Math.max(1, targets[ti].pop)) + (targets[ti].cap ? 3 : 0) + threat[ci] * 0.3;
+        pool.push({ cell: tc, w: w });
+        total += w;
+      }
+    }
+  }
+  if (!pool.length) return false;
+
+  var r = Math.random() * total, chosen = pool[0];
+  for (var q = 0; q < pool.length; q++) {
+    r -= pool[q].w;
+    if (r <= 0) { chosen = pool[q]; break; }
+  }
+  var src = sites[0], bd2 = Infinity;
+  for (var s2 = 0; s2 < sites.length; s2++) {
+    var d2 = cheb(sites[s2], chosen.cell);
+    if (d2 < bd2) { bd2 = d2; src = sites[s2]; }
+  }
+  fireSalvo(k, src, chosen.cell, n);
+  return true;
+}
+
+function missileShip(k, n) {
+  var A = countries[k], bestF = -1, bd = 1e9, srcBest = -1;
+  for (var i = 0; i < fleets.length; i++) {
+    var F = fleets[i];
+    if (F.side === A.side || fleetHp(F) <= 0) continue;
+    var ls = launchSite(k, fleetCell(F));
+    if (ls.d <= Math.min(A.mrange, 30 * K) && ls.d < bd) { bd = ls.d; bestF = i; srcBest = ls.cell; }
+  }
+  if (bestF < 0) return false;
+
+  var F2 = fleets[bestF], fc = fleetCell(F2), dur = salvoDur(srcBest, fc);
+  var adefF = Math.min(0.85, 0.15 + 0.12 * cntType(F2, "DD") + 0.08 * cntType(F2, "CV"));
+  var hitsN = 0, icpt = 0;
+  for (var j = 0; j < n; j++) {
+    var ic = Math.random() < adefF;
+    if (ic) icpt++;
+    else {
+      hitsN++;
+      var si = pickShip(F2, W_SURF);
+      if (si < 0) si = pickShip(F2, W_ANY);
+      if (si >= 0) {
+        var sp = F2.ships[si];
+        sp.hp -= 28 * (0.8 + 0.4 * Math.random()) * Math.min(1.5, A.tech);
+        if (sp.hp <= 0) F2.lost[sp.t]++;
+      }
+    }
+    launchRocket(srcBest, fc, true, ic, A.side, j * 90, dur);
+  }
+  A.missiles = Math.max(0, A.missiles - n);
+  if (n >= 2 && tickCount - (lastMslLog[k] === undefined ? -99 : lastMslLog[k]) > 6) {
+    lastMslLog[k] = tickCount;
+    addLog("🚀 " + A.name + " anti-ship salvo (" + n + ") at " + countries[F2.k].name + " fleet [" +
+      fleetLabel(F2) + "]: " + hitsN + " hit, " + icpt + " intercepted");
+  }
+  return true;
+}
+
+function missileStep() {
+  for (var k = 0; k < countries.length; k++) {
+    var c = countries[k];
+    if (!c.alive || sideArr[k] === 0 || c.missiles < 1) continue;
+    var pLaunch = c.missiles > c.msl0 * 0.3 ? 0.10 : 0.05;
+    if (Math.random() > pLaunch) continue;
+    var salvo = Math.min(Math.floor(c.missiles), 1 + Math.floor(c.missiles / 25) + ((Math.random() * 3) | 0), 14);
+    if (salvo < 1) continue;
+    var done = false;
+    if (fleets.length && Math.random() < 0.4) done = missileShip(k, salvo);
+    if (!done) missileGround(k, salvo);
   }
 }
 
@@ -1034,8 +1464,7 @@ function spawnFleet(k, goalWater, landTarget, frac) {
   var sw = waterAdj(best);
   if (sw < 0) return false;
 
-  // ფლოტის ბიუჯეტი დამოკიდებულია ეკონომიკაზე (მშპ)
-  var B = Math.round(Math.min(A.army * 0.10, 40 + A.gdp * 0.03 + A.cells * 0.2) * frac);
+  var B = Math.round(Math.min(A.army * 0.10, 40 + A.gdp * 0.03 + A.cells * 0.2 / KK) * frac);
   if (B < 25 || A.army - B < 30) return false;
 
   bfsBudget--;
@@ -1059,7 +1488,7 @@ function pickInvasion(k) {
   var side = sideArr[k], pool = [], total = 0;
   for (var i = 0; i < countries.length; i++) {
     if (countries[i].alive && sideArr[i] !== 0 && sideArr[i] !== side && coastOf[i].length) {
-      var w = 1 + threat[i] * 0.5;          // მოკავშირეების მიერ უკვე თავდასხმული ქვეყნები უპირატესია
+      var w = 1 + threat[i] * 0.5 / KK;
       pool.push([i, w]);
       total += w;
     }
@@ -1152,7 +1581,7 @@ function landing(f) {
   if (t >= 0 && land[t] && sideArr[owner[t]] !== 0 && sideArr[owner[t]] !== f.side && countries[owner[t]].alive) {
     tgt = t;
   } else {
-    tgt = findEnemyLandNear(gw, f.side, 3);
+    tgt = findEnemyLandNear(gw, f.side, Math.round(3 * K));
   }
   var troops = troopsNow(f);
   if (tgt < 0 || troops < 6) { returnFleet(f); return; }
@@ -1160,10 +1589,10 @@ function landing(f) {
   var tr0 = Math.round(troops);
   var label = fleetLabel(f);
   var ddN = cntType(f, "DD"), cvN = cntType(f, "CV");
-  var m = Math.max(1, Math.min(15, Math.floor(troops / 14)));
+  var m = Math.max(1, Math.min(15 * KK, Math.floor(troops / 14 * KK)));
   var tr = (tgt / COLS) | 0, tc = tgt - tr * COLS;
   var cand = [tgt];
-  for (var q = 0; q < 24; q++) {
+  for (var q = 0; q < 24 * KK && q < NEAR8.length; q++) {
     var rr = tr + NEAR8[q][0], cc = tc + NEAR8[q][1];
     if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
     var j = rr * COLS + cc;
@@ -1178,10 +1607,9 @@ function landing(f) {
     var cell = cand[n], dk = owner[cell], D = countries[dk];
     if (!D.alive || sideArr[dk] === 0 || sideArr[dk] === f.side) continue;
     var dB = defBonus(dk);
-    // ავიამზიდის საჰაერო საფარი და გამანადგურებლების საარტილერიო მხარდაჭერა
     var ratio = (troops * A.tech * (1 + 0.08 * ddN + 0.10 * cvN)) / (D.army * D.tech * 1.25 * dB + 1);
-    var lossA = Math.max(0.3, 0.0045 * D.army * D.tech);
-    var lossD = Math.max(0.3, 0.003 * troops * A.tech / dB);
+    var lossA = Math.max(0.3 / KK, 0.0045 * D.army * D.tech / KK);
+    var lossD = Math.max(0.3 / KK, 0.003 * troops * A.tech / dB / KK);
     troops = Math.max(0, troops - lossA);
     D.army = Math.max(0, D.army - lossD);
     if (Math.random() < ratio / (ratio + 1)) {
@@ -1220,15 +1648,14 @@ function navyStep() {
   function hit(fi, si, d) { if (si >= 0) hits.push({ f: fi, s: si, d: d }); }
   function rnd() { return 0.7 + 0.6 * Math.random(); }
 
-  // საზღვაო ბრძოლა: ავიაცია, არტილერია, ტორპედოები, ASW
   for (i = 0; i < n; i++) {
-    var F = fleets[i], bestJ = -1, bd = 99;
+    var F = fleets[i], bestJ = -1, bd = 99 * K;
     for (j = 0; j < n; j++) {
       if (fleets[j].side === F.side) continue;
       var dd = Math.max(Math.abs(pr[i] - pr[j]), Math.abs(pc[i] - pc[j]));
       if (dd < bd) { bd = dd; bestJ = j; }
     }
-    if (bestJ < 0 || bd > 7) continue;
+    if (bestJ < 0 || bd > 7 * K) continue;
 
     var G = fleets[bestJ], q = countries[F.k].tech;
     F.fight = true;
@@ -1243,15 +1670,15 @@ function navyStep() {
       for (var a = 0; a < cvN; a++) hit(bestJ, pickShip(G, W_SURF), 9 * q * aa * rnd());
       addShot(cF, cG, "air");
     }
-    if (ddN && bd <= 3) {
+    if (ddN && bd <= 3 * K) {
       for (var g = 0; g < ddN; g++) hit(bestJ, pickShip(G, W_ANY), 4.5 * q * rnd());
       addShot(cF, cG, "gun");
     }
-    if (ssN && bd <= 2 && (F.age & 1) === 0) {
+    if (ssN && bd <= 2 * K && (F.age & 1) === 0) {
       for (var u = 0; u < ssN; u++) hit(bestJ, pickShip(G, W_TORP), 16 * q * rnd());
       addShot(cF, cG, "torp");
     }
-    if (ddN && gSS && bd <= 4) {
+    if (ddN && gSS && bd <= 4 * K) {
       var any = false;
       for (var w = 0; w < ddN; w++) {
         if (Math.random() < 0.35) { hit(bestJ, pickShip(G, W_ASW), 14 * q); any = true; }
@@ -1260,13 +1687,13 @@ function navyStep() {
     }
   }
 
-  // სანაპირო არტილერია
+  var SR = Math.round(2 * K);
   for (i = 0; i < n; i++) {
     var Fi = fleets[i];
     if (Fi.fight) continue;
     var done = false;
-    for (var dr = -2; dr <= 2 && !done; dr++) {
-      for (var dc = -2; dc <= 2 && !done; dc++) {
+    for (var dr = -SR; dr <= SR && !done; dr++) {
+      for (var dc = -SR; dc <= SR && !done; dc++) {
         var rr = pr[i] + dr, cc = pc[i] + dc;
         if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
         var lc = rr * COLS + cc;
@@ -1284,7 +1711,6 @@ function navyStep() {
     }
   }
 
-  // დანაკარგების გამოყენება
   hits.forEach(function (h) {
     var fl = fleets[h.f], sp = fl.ships[h.s];
     if (sp.hp <= 0) return;
@@ -1295,7 +1721,6 @@ function navyStep() {
     }
   });
 
-  // განადგურებული ფლოტები და უკან დახევა
   var keep = [];
   for (i = 0; i < fleets.length; i++) {
     var X = fleets[i];
@@ -1327,7 +1752,6 @@ function navyStep() {
   }
   fleets = keep;
 
-  // გადაადგილება
   var out = [];
   for (i = 0; i < fleets.length; i++) {
     var sh = fleets[i];
@@ -1348,9 +1772,8 @@ function navyStep() {
         landing(sh);
         continue;
       }
-      // თავდაცვითი ფლოტი: ეძებს ახლომდებარე მტრის ფლოტს
       if (bfsBudget > 0) {
-        var cu = fleetCell(sh), bestE = -1, bdd = 15;
+        var cu = fleetCell(sh), bestE = -1, bdd = 15 * K;
         for (j = 0; j < fleets.length; j++) {
           if (fleets[j].side === sh.side) continue;
           var d2 = cheb(cu, fleetCell(fleets[j]));
@@ -1380,7 +1803,7 @@ function navyStep() {
 
 function aidStep() {
   var now = performance.now();
-  for (var s = 1; s <= 2; s++) {
+  for (var s = 1; s <= NSIDES; s++) {
     var needy = [], donors = [], k;
     for (k = 0; k < countries.length; k++) {
       var c = countries[k];
@@ -1404,8 +1827,8 @@ function aidStep() {
       if (give < 3) continue;
       Y.army -= give;
       X.army += give;
-      X.shield = 4;      // დროებითი თავდაცვის ფარი
-      X.surge = 4;       // დროებითი შეტევის ზრდა
+      X.shield = 4;
+      X.surge = 4;
       arcs.push({ a: yk, b: needy[n], t: now });
       if (tickCount - lastAidLog > 12) {
         addLog("🤝 " + Y.name + " sent " + Math.round(give) + "k troops and air cover to " + X.name);
@@ -1419,7 +1842,7 @@ function aidStep() {
 
 function simTick() {
   tickCount++;
-  bfsBudget = 3;
+  bfsBudget = K > 1 ? 1 : 3;
   rebuildTargets();
   rebuildCoast();
 
@@ -1449,7 +1872,7 @@ function simTick() {
 
   order.forEach(function (ak) {
     var A = countries[ak], list = tg[ak];
-    var steps = Math.min(6, 1 + Math.floor(A.army / 600)) + (A.surge > 0 ? 2 : 0);
+    var steps = Math.min(6 * KK, KK * (1 + Math.floor(A.army / 600))) + (A.surge > 0 ? 2 * KK : 0);
     for (var s = 0; s < steps; s++) {
       var t = list[(Math.random() * list.length) | 0];
       var dk = owner[t];
@@ -1465,27 +1888,28 @@ function simTick() {
       }
 
       var ratio = (A.army * A.tech * coordB) / (D.army * D.tech * 1.25 * dB + 1);
-      var lossA = Math.max(0.2, 0.0045 * D.army * D.tech);
-      var lossD = Math.max(0.2, 0.003 * A.army * A.tech / dB);
+      var lossA = Math.max(0.2 / KK, 0.0045 * D.army * D.tech / KK);
+      var lossD = Math.max(0.2 / KK, 0.003 * A.army * A.tech / dB / KK);
       A.army = Math.max(0, A.army - lossA);
       D.army = Math.max(0, D.army - lossD);
       if (Math.random() < ratio / (ratio + 1)) conquerSim(ak, t);
     }
   });
 
-  // ფლოტი
+  missileStep();
+
   navySpawn();
   if (tickCount % 2 === 0) navyDefend();
   navyStep();
 
-  // მოკავშირეების დახმარება
   if (tickCount % 2 === 0) aidStep();
 
-  // ჯარის აღდგენა: მოსახლეობა + ეკონომიკა
   countries.forEach(function (c) {
     if (!c.alive || c.side === 0) return;
     var regen = c.troops0 * 0.004 + c.gdp * 0.0004 + 0.1;
+    if (c.disrupt > 0) { regen *= 0.5; c.disrupt--; }
     c.army = Math.min(armyCap(c), c.army + regen);
+    c.missiles = Math.min(c.msl0 * 1.5 + 10, c.missiles + c.gdp * 0.00001 + 0.02);
     if (c.shield > 0) c.shield--;
     if (c.surge > 0) c.surge--;
   });
@@ -1495,18 +1919,18 @@ function simTick() {
     pending.length = 0;
   }
 
-  var a1 = 0, a2 = 0;
-  countries.forEach(function (c) {
-    if (c.alive) {
-      if (c.side === 1) a1++;
-      if (c.side === 2) a2++;
-    }
-  });
-  if (!a1 || !a2) endWar(a1 ? 1 : 2);
+  var aliveBy = [0, 0, 0, 0, 0];
+  countries.forEach(function (c) { if (c.alive && c.side > 0) aliveBy[c.side]++; });
+  var live = [];
+  for (var sd = 1; sd <= NSIDES; sd++) {
+    if (activeSides[sd] && aliveBy[sd] > 0) live.push(sd);
+  }
+  if (live.length <= 1) endWar(live.length ? live[0] : 0);
 
   if (tickCount % 3 === 0 || phase !== "war") updateSideUI();
   if (phase === "war") {
-    setMsg("War in progress · tick " + tickCount + " · ⚓ " + fleets.length + " fleets · " + speed + "x");
+    setMsg("War in progress · tick " + tickCount + " · ⚓ " + fleets.length + " fleets · 🚀 " +
+      rockets.length + " · " + speed + "x");
   }
 }
 
@@ -1514,13 +1938,20 @@ function endWar(winner) {
   phase = "over";
   fleets = [];
   shots = [];
+  rockets = [];
   updateSideUI();
-  var st = sideStats(winner);
-  el("ovTitle").textContent = (winner === 1 ? "SIDE A" : "SIDE B") + " WINS 🏆";
-  el("ovText").textContent = st.n + " countries survive · " + st.cells + " cells · " + tickCount + " ticks";
-  el("ovTitle").style.color = winner === 1 ? "#4ea0f5" : "#f05a5a";
+  if (winner) {
+    var st = sideStats(winner);
+    el("ovTitle").textContent = SIDE_NAME[winner] + " WINS 🏆";
+    el("ovTitle").style.color = SIDE_COL[winner];
+    el("ovText").textContent = st.n + " countries survive · " + st.cells + " cells · " + tickCount + " ticks";
+    addLog("🏆 " + SIDE_NAME[winner] + " won the war");
+  } else {
+    el("ovTitle").textContent = "NO WINNER";
+    el("ovTitle").style.color = "#fff";
+    el("ovText").textContent = "All sides were destroyed.";
+  }
   el("overlay").classList.remove("hidden");
-  addLog("🏆 " + (winner === 1 ? "Side A" : "Side B") + " won the war");
   updateSideUI();
 }
 
@@ -1547,21 +1978,31 @@ function listHtml(s) {
     var k = countries.indexOf(c);
     var amt = phase !== "setup" ? Math.round(c.army) : c.troops0;
     html += '<div class="row' + (c.alive ? "" : " dead") + '"><i style="background:' + c.color + '"></i>' +
-      "<span>" + c.name + (fleetsBy[k] ? " ⚓" + fleetsBy[k] : "") + "</span><b>" + c.cells + "</b>" +
-      "<em>⚔" + amt + "</em></div>";
+      "<span>" + c.name + (c.edited ? " ✎" : "") + (fleetsBy[k] ? " ⚓" + fleetsBy[k] : "") +
+      "</span><b>" + c.cells + "</b><em>⚔" + amt + "</em></div>";
   });
   return html || '<div class="empty">— none —</div>';
 }
 
 function updateSideUI() {
-  var a = sideStats(1), b = sideStats(2);
-  el("aStat").textContent = a.n + " countries · " + a.cells + " cells";
-  el("bStat").textContent = b.n + " countries · " + b.cells + " cells";
-  var tot = a.cells + b.cells;
-  el("balA").style.width = tot ? (a.cells / tot * 50 + (tot ? 0 : 0)) * 2 * 0.5 + "%" : "0";
-  el("balB").style.width = tot ? (b.cells / tot * 50) * 2 * 0.5 + "%" : "0";
-  el("listA").innerHTML = listHtml(1);
-  el("listB").innerHTML = listHtml(2);
+  var st = [], totCells = 0, s;
+  for (s = 1; s <= NSIDES; s++) {
+    st[s] = sideStats(s);
+    if (st[s].tot) totCells += st[s].cells;
+  }
+  var chips = "", segs = "", lists = "";
+  for (s = 1; s <= NSIDES; s++) {
+    if (!st[s].tot) continue;
+    chips += '<div class="chip" style="border-color:' + SIDE_COL[s] + '"><b style="color:' + SIDE_COL[s] + '">' +
+      SIDE_NAME[s] + "</b><span>" + st[s].n + " countries · " + st[s].cells + " cells</span></div>";
+    if (totCells) {
+      segs += '<div style="background:' + SIDE_COL[s] + ";width:" + (st[s].cells / totCells * 100) + '%"></div>';
+    }
+    lists += '<h3 style="color:' + SIDE_COL[s] + '">' + SIDE_NAME[s] + '</h3><div class="lst">' + listHtml(s) + "</div>";
+  }
+  el("chips").innerHTML = chips || '<span class="hint">Choose a tool and click countries to form sides</span>';
+  el("balance").innerHTML = segs;
+  el("sideLists").innerHTML = lists || '<div class="empty">No sides yet</div>';
 
   var lh = "";
   logLines.slice(0, 16).forEach(function (t) { lh += "<div>" + t + "</div>"; });
@@ -1572,11 +2013,18 @@ function updatePauseBtn() {
   el("btnPause").textContent = paused ? "▶ RESUME" : "⏸ PAUSE";
 }
 
+var TOOL_IDS = { 1: "toolA", 2: "toolB", 3: "toolC", 4: "toolD", 0: "toolN", 9: "toolE" };
+
 function setTool(t) {
   tool = t;
-  el("toolA").classList.toggle("on", t === 1);
-  el("toolB").classList.toggle("on", t === 2);
-  el("toolN").classList.toggle("on", t === 0);
+  Object.keys(TOOL_IDS).forEach(function (key) {
+    el(TOOL_IDS[key]).classList.toggle("on", +key === t);
+  });
+}
+
+function toolLabel() {
+  if (tool === 9) return "edit";
+  return tool ? SIDE_NAME[tool] : "Neutral";
 }
 
 function setSpeed(s) {
@@ -1592,6 +2040,252 @@ function showMode() {
   el("war").classList.toggle("hidden", !war);
 }
 
+/* =====================================================
+   რეკლამა: ფანჯარა, საკეტები, განბლოკვა
+   ===================================================== */
+
+function injectAdStyles() {
+  var st = document.createElement("style");
+  st.textContent =
+    ".adlocked input{opacity:.55;cursor:pointer;background:#13263d!important}" +
+    ".adlockbtn{margin-top:4px;padding:5px 8px;font-size:10px;font-weight:700;letter-spacing:1px;" +
+    "color:#ffd45c;background:rgba(255,212,92,.1);border:1px dashed rgba(255,212,92,.6);" +
+    "border-radius:6px;cursor:pointer}" +
+    ".adlockbtn:hover{background:rgba(255,212,92,.25)}" +
+    "#adModal{position:fixed;inset:0;z-index:400;display:flex;align-items:center;justify-content:center;" +
+    "background:rgba(2,6,12,.88)}" +
+    "#adModal.hidden{display:none!important}" +
+    ".adbox{width:420px;max-width:92%;padding:18px;background:#0e1b2c;" +
+    "border:1px solid rgba(120,170,220,.35);border-radius:14px;text-align:center;color:#fff}" +
+    ".adtag{font-size:11px;letter-spacing:4px;color:#9fc4ea;margin-bottom:10px}" +
+    "#adSlot{min-height:200px;display:flex;align-items:center;justify-content:center;border-radius:10px;" +
+    "background:linear-gradient(135deg,#1c3a5c,#2a1c4a,#1c3a5c);background-size:300% 300%;" +
+    "animation:adbg 4s ease infinite}" +
+    "@keyframes adbg{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}" +
+    ".adfake b{display:block;font-size:20px;letter-spacing:3px;margin-bottom:6px}" +
+    ".adfake span{font-size:12px;color:#c8d8ee}" +
+    ".adprog{height:8px;margin:14px 0 8px;background:#2a3442;border-radius:6px;overflow:hidden}" +
+    "#adBar{height:100%;width:0;background:linear-gradient(90deg,#43c466,#8fe0a0)}" +
+    "#adTxt{font-size:13px;color:#ffd45c;font-weight:700;margin-bottom:12px}" +
+    ".adbtns{display:flex;gap:8px;justify-content:center}" +
+    ".adbtns button{padding:10px 16px;border:none;border-radius:10px;color:#fff;font-weight:700;" +
+    "letter-spacing:1px;cursor:pointer}" +
+    "#adClaim{background:linear-gradient(135deg,#43c466,#1f8a3d)}" +
+    "#adClaim:disabled{opacity:.4;cursor:not-allowed}" +
+    "#adCancel{background:linear-gradient(135deg,#3b4a5e,#27323f)}";
+  document.head.appendChild(st);
+}
+
+function buildAdModal() {
+  var m = document.createElement("div");
+  m.id = "adModal";
+  m.className = "hidden";
+  m.innerHTML =
+    '<div class="adbox">' +
+    '<div class="adtag">ADVERTISEMENT</div>' +
+    '<div id="adSlot"><div class="adfake"><b>YOUR AD HERE</b>' +
+    "<span>Demo ad: connect your ad network in window.MW_showRewardedAd</span></div></div>" +
+    '<div class="adprog"><div id="adBar"></div></div>' +
+    '<div id="adTxt">Reward in 5s</div>' +
+    '<div class="adbtns"><button id="adClaim" disabled>✔ UNLOCK</button>' +
+    '<button id="adCancel">CANCEL</button></div>' +
+    "</div>";
+  document.body.appendChild(m);
+}
+
+function showRewardedAd(onReward) {
+  if (!ADS_ENABLED) { onReward(); return; }
+  if (adBusy) return;
+  adBusy = true;
+  var done = false;
+
+  function finish(ok) {
+    if (done) return;
+    done = true;
+    adBusy = false;
+    if (adTimer) { clearInterval(adTimer); adTimer = null; }
+    var mm = rawEl("adModal");
+    if (mm) mm.classList.add("hidden");
+    if (ok) onReward();
+  }
+
+  if (typeof window.MW_showRewardedAd === "function") {
+    try {
+      window.MW_showRewardedAd(function () { finish(true); }, function () { finish(false); });
+      return;
+    } catch (e) { /* დემო რეკლამა */ }
+  }
+
+  var m = rawEl("adModal"), bar = rawEl("adBar"), txt = rawEl("adTxt");
+  var claim = rawEl("adClaim"), cancel = rawEl("adCancel");
+  if (!m || !bar || !txt || !claim || !cancel) { finish(true); return; }
+  claim.disabled = true;
+  bar.style.width = "0%";
+  txt.textContent = "Reward in " + AD_SECONDS + "s";
+  m.classList.remove("hidden");
+  var t0 = performance.now(), dur = AD_SECONDS * 1000;
+  adTimer = setInterval(function () {
+    var el2 = performance.now() - t0;
+    if (el2 >= dur) {
+      clearInterval(adTimer);
+      adTimer = null;
+      bar.style.width = "100%";
+      txt.textContent = "✔ Reward ready";
+      claim.disabled = false;
+    } else {
+      bar.style.width = (el2 / dur * 100) + "%";
+      txt.textContent = "Reward in " + Math.ceil((dur - el2) / 1000) + "s";
+    }
+  }, 100);
+  claim.onclick = function () { finish(true); };
+  cancel.onclick = function () { finish(false); };
+}
+
+function setLocked(id, locked) {
+  var inp = rawEl(id);
+  if (!inp) return;
+  inp.readOnly = locked;
+  var lab = inp.parentNode;
+  if (lab && lab.classList) lab.classList.toggle("adlocked", locked);
+  var btn = lab && lab.querySelector ? lab.querySelector(".adlockbtn") : null;
+  if (btn) btn.style.display = locked ? "" : "none";
+}
+
+function requestUnlock(id, cb) {
+  if (!ADS_ENABLED || adUnlocked[id]) { if (cb) cb(); return; }
+  showRewardedAd(function () {
+    adUnlocked[id] = true;
+    if (EDIT_FIELDS.indexOf(id) >= 0) {
+      setLocked(id, false);
+      var inp = rawEl(id);
+      if (inp) inp.focus();
+    }
+    if (cb) cb();
+  });
+}
+
+function resetLocks() {
+  adUnlocked = {};
+  EDIT_FIELDS.forEach(function (id) { setLocked(id, ADS_ENABLED); });
+}
+
+function initAdUI() {
+  injectAdStyles();
+  buildAdModal();
+  EDIT_FIELDS.forEach(function (id) {
+    var inp = rawEl(id);
+    if (!inp || !inp.parentNode) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "adlockbtn";
+    btn.textContent = "🔒 WATCH AD TO EDIT";
+    btn.addEventListener("click", function (e) { e.preventDefault(); requestUnlock(id); });
+    inp.parentNode.appendChild(btn);
+    inp.addEventListener("mousedown", function (e) {
+      if (inp.readOnly) { e.preventDefault(); requestUnlock(id); }
+    });
+    inp.addEventListener("focus", function () {
+      if (inp.readOnly) { inp.blur(); requestUnlock(id); }
+    });
+  });
+  var rl = rawEl("edRange");
+  if (rl && rl.parentNode && rl.parentNode.childNodes[0] && rl.parentNode.childNodes[0].nodeType === 3) {
+    rl.parentNode.childNodes[0].nodeValue = "Missile range (km)\n";
+  }
+  resetLocks();
+}
+
+/* ---------- ქვეყნის რედაქტორი ---------- */
+
+function openEditor(k) {
+  if (phase !== "setup") { setMsg("Edit countries before the war starts."); return; }
+  edK = k;
+  var c = countries[k];
+  el("edTitle").textContent = c.name + (c.edited ? " ✎" : "");
+  el("edSide").value = String(c.side);
+  el("edPop").value = +c.pop.toFixed(3);
+  el("edGdp").value = +c.gdp.toFixed(1);
+  el("edArmy").value = c.troops0;
+  el("edTech").value = c.tech.toFixed(2);
+  el("edMsl").value = c.msl0;
+  el("edRange").value = Math.round(c.mrange * 55 / K);
+  el("edAdef").value = Math.round(c.adef * 100);
+  resetLocks();
+  el("editor").classList.remove("hidden");
+}
+
+function closeEditor() {
+  el("editor").classList.add("hidden");
+  edK = -1;
+}
+
+function readNum(id) {
+  var x = parseFloat(el(id).value);
+  return isFinite(x) ? x : null;
+}
+
+function applyEditor() {
+  if (edK < 0) return;
+  var c = countries[edK];
+  var pop = readNum("edPop"), gdp = readNum("edGdp"), army = readNum("edArmy");
+  var tech = readNum("edTech"), msl = readNum("edMsl"), rng = readNum("edRange"), ad = readNum("edAdef");
+
+  if (pop !== null && pop > 0) c.pop = pop;
+  if (gdp !== null && gdp >= 0) c.gdp = gdp;
+  c.gdppc = c.gdp / Math.max(0.001, c.pop) * 1000;
+  if (army !== null && army >= 0) c.troops0 = Math.round(army);
+  if (tech !== null && tech > 0) c.tech = Math.min(4, tech);
+  if (msl !== null && msl >= 0) c.msl0 = Math.round(msl);
+  if (rng !== null && rng >= 0) c.mrange = rng * K / 55;
+  if (ad !== null) c.adef = Math.max(0, Math.min(0.95, ad / 100));
+  c.power0 = c.troops0 * c.tech;
+  c.edited = true;
+  setSide(edK, parseInt(el("edSide").value, 10) || 0);
+
+  var all = loadCustomAll();
+  all[c.name] = toSaved(c);
+  saveCustomAll(all);
+
+  setMsg(c.name + " updated ✎");
+  closeEditor();
+  updateSideUI();
+}
+
+function autoEditor() {
+  if (edK < 0) return;
+  var c = countries[edK];
+  var pop = readNum("edPop"), gdp = readNum("edGdp");
+  if (pop !== null && pop > 0) c.pop = pop;
+  if (gdp !== null && gdp >= 0) c.gdp = gdp;
+  autoFromEconomy(c);
+  el("edArmy").value = c.troops0;
+  el("edTech").value = c.tech.toFixed(2);
+  el("edMsl").value = c.msl0;
+  el("edRange").value = Math.round(c.mrange * 55 / K);
+  el("edAdef").value = Math.round(c.adef * 100);
+}
+
+function resetEditor() {
+  if (edK < 0) return;
+  var c = countries[edK];
+  var d = c.def;
+  c.pop = d.pop;
+  c.gdp = d.gdp;
+  c.gdppc = c.gdp / Math.max(0.001, c.pop) * 1000;
+  c.troops0 = d.troops0;
+  c.tech = d.tech;
+  c.msl0 = d.msl0;
+  c.mrange = d.mrange;
+  c.adef = d.adef;
+  c.power0 = c.troops0 * c.tech;
+  c.edited = false;
+  var all = loadCustomAll();
+  delete all[c.name];
+  saveCustomAll(all);
+  openEditor(edK);
+  updateSideUI();
+}
+
 /* ---------- თამაშის მდგომარეობა ---------- */
 
 function clearSides() {
@@ -1602,13 +2296,14 @@ function clearSides() {
 function randomSides() {
   clearSides();
   var pool = [];
-  countries.forEach(function (c, k) { if (c.cells > 120) pool.push(k); });
+  countries.forEach(function (c, k) { if (c.cells > 120 * KK) pool.push(k); });
   for (var q = pool.length - 1; q > 0; q--) {
     var z = (Math.random() * (q + 1)) | 0, tmp = pool[q];
     pool[q] = pool[z];
     pool[z] = tmp;
   }
-  for (var n = 0; n < Math.min(12, pool.length); n++) setSide(pool[n], n % 2 === 0 ? 1 : 2);
+  var ns = 2 + (Math.random() < 0.5 ? 1 : 0);
+  for (var n = 0; n < Math.min(12, pool.length); n++) setSide(pool[n], (n % ns) + 1);
   updateSideUI();
   setMsg("Random sides assigned. Adjust them or press START WAR.");
 }
@@ -1621,8 +2316,10 @@ function resetToSetup() {
     c.sy = c.sy0;
     c.alive = true;
     c.army = 0;
+    c.missiles = 0;
     c.shield = 0;
     c.surge = 0;
+    c.disrupt = 0;
   });
   phase = "setup";
   paused = false;
@@ -1636,8 +2333,10 @@ function resetToSetup() {
   navalFx = [];
   arcs = [];
   shots = [];
+  rockets = [];
   lastAidLog = -99;
   lastJointLog = -99;
+  lastMslLog = {};
   logLines = [];
   el("overlay").classList.add("hidden");
   updatePauseBtn();
@@ -1649,13 +2348,23 @@ function resetToSetup() {
 }
 
 function startWar() {
-  var a = sideStats(1).tot, b = sideStats(2).tot;
-  if (!a || !b) {
-    setMsg("Choose at least one country for SIDE A and one for SIDE B.");
+  var cnt = [0, 0, 0, 0, 0], active = 0, s;
+  countries.forEach(function (c) { if (c.side > 0) cnt[c.side]++; });
+  for (s = 1; s <= NSIDES; s++) {
+    activeSides[s] = cnt[s] > 0;
+    if (activeSides[s]) active++;
+  }
+  if (active < 2) {
+    setMsg("Choose countries for at least two different sides.");
     return;
   }
-  // ჯარი = მოსახლეობა/რეიტინგი
-  countries.forEach(function (c) { c.army = c.troops0; });
+  countries.forEach(function (c) {
+    c.army = c.troops0;
+    c.missiles = c.msl0;
+    c.shield = 0;
+    c.surge = 0;
+    c.disrupt = 0;
+  });
   phase = "war";
   paused = false;
   acc = 0;
@@ -1665,8 +2374,10 @@ function startWar() {
   navalFx = [];
   arcs = [];
   shots = [];
+  rockets = [];
+  lastMslLog = {};
   logLines = [];
-  addLog("⚔ The war begins: " + a + " vs " + b + " countries");
+  addLog("⚔ The war begins: " + active + " sides");
   updatePauseBtn();
   showMode();
   updateSideUI();
@@ -1708,19 +2419,20 @@ function showTip(e, i) {
   var tip = el("tip");
   if (i < 0) { tip.classList.add("hidden"); return; }
   var C = countries[owner[i]];
-  var sname = C.side === 1 ? "SIDE A" : (C.side === 2 ? "SIDE B" : "Neutral");
-  var text = "<b>" + C.name + "</b> · " + sname +
+  var sname = C.side ? SIDE_NAME[C.side] : "Neutral";
+  var curMsl = phase === "setup" ? C.msl0 : Math.floor(C.missiles);
+  var text = "<b>" + C.name + "</b> · " + sname + (C.edited ? " ✎" : "") +
     "<br>Population: " + fmtPop(C.pop) + " · GDP: " + fmtGdp(C.gdp) +
     "<br>Military rank: " + (C.rank ? "#" + C.rank : "—") + " · Power: " + fmtPow(C.power0) +
-    "<br>Soldier quality: " + C.tech.toFixed(2) + " · Cells: " + C.cells;
+    "<br>Soldier quality: " + C.tech.toFixed(2) + " · Cells: " + C.cells +
+    "<br>Missiles: " + curMsl + " · Range ~" + Math.round(C.mrange * 55 / K) + " km · Air def " + Math.round(C.adef * 100) + "%";
   if (phase !== "setup") text += "<br>Army: " + Math.round(C.army) + "k";
-  else text += "<br>Army: " + C.troops0 + "k<br>Click to set as " +
-    (tool === 1 ? "SIDE A" : tool === 2 ? "SIDE B" : "Neutral");
+  else text += "<br>Army: " + C.troops0 + "k<br>Click to " + (tool === 9 ? "edit" : "set as " + toolLabel());
   tip.innerHTML = text;
   tip.classList.remove("hidden");
   var box = el("mapBox").getBoundingClientRect();
   var left = e.clientX - box.left + 14, top = e.clientY - box.top + 14;
-  if (left > box.width - 240) left = e.clientX - box.left - 240;
+  if (left > box.width - 260) left = e.clientX - box.left - 260;
   tip.style.left = left + "px";
   tip.style.top = top + "px";
 }
@@ -1728,11 +2440,10 @@ function showTip(e, i) {
 function onMapClick(i) {
   if (i < 0 || phase !== "setup") return;
   var k = owner[i];
+  if (tool === 9) { openEditor(k); return; }
   setSide(k, tool);
   updateSideUI();
-  var s = sideStats(1).tot, b = sideStats(2).tot;
-  setMsg(countries[k].name + " → " + (tool === 1 ? "SIDE A" : tool === 2 ? "SIDE B" : "Neutral") +
-    "  (A: " + s + " · B: " + b + ")");
+  setMsg(countries[k].name + " → " + (tool ? SIDE_NAME[tool] : "Neutral"));
 }
 
 cv.addEventListener("pointerdown", function (e) {
@@ -1817,7 +2528,10 @@ el("zReset").addEventListener("click", function () { view.z = 1; view.x = 0; vie
 
 el("toolA").addEventListener("click", function () { setTool(1); });
 el("toolB").addEventListener("click", function () { setTool(2); });
+el("toolC").addEventListener("click", function () { setTool(3); });
+el("toolD").addEventListener("click", function () { setTool(4); });
 el("toolN").addEventListener("click", function () { setTool(0); });
+el("toolE").addEventListener("click", function () { setTool(9); });
 el("btnRandom").addEventListener("click", randomSides);
 el("btnClear").addEventListener("click", function () { clearSides(); setMsg("All countries are neutral again."); });
 el("btnStart").addEventListener("click", startWar);
@@ -1833,6 +2547,11 @@ el("btnPause").addEventListener("click", function () {
 });
 el("btnRestart").addEventListener("click", resetToSetup);
 el("btnAgain").addEventListener("click", resetToSetup);
+
+el("edApply").addEventListener("click", applyEditor);
+el("edAuto").addEventListener("click", function () { requestUnlock("auto", autoEditor); });
+el("edReset").addEventListener("click", resetEditor);
+el("edClose").addEventListener("click", closeEditor);
 
 el("btnMenu").addEventListener("click", function () {
   lobbyOpen = true;
@@ -1855,6 +2574,7 @@ el("btnHelpBack").addEventListener("click", function () {
   el("mainMenu").style.display = "flex";
 });
 
+initAdUI();
 showMode();
 updateSideUI();
 requestAnimationFrame(loop);
