@@ -1,13 +1,4 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MODERN WARS</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
- <div id="lobby">
+<div id="lobby">
   <canvas id="lobbyMap"></canvas>
   <div class="grid"></div>
   <div class="sweep"></div>
@@ -23,11 +14,11 @@
 
     <div id="helpMenu" class="menu" style="display:none">
       <ul class="how">
-        <li>Choose a tool: <b>SIDE A</b>, <b>SIDE B</b> or <b>NEUTRAL</b>.</li>
-        <li>Click countries on the world map to give them to that side.</li>
-        <li>Press <b>START WAR</b>. The sides fight automatically along land borders and across narrow seas.</li>
-        <li>Conquered land takes the colour of the conqueror.</li>
-        <li>A side wins when the other has no countries left.</li>
+        <li>Choose a tool: <b>SIDE A / B / C / D</b>, <b>NEUTRAL</b> or <b>✎ EDIT</b>.</li>
+        <li>Click countries on the world map to give them to that side. Countries of the same side are allies.</li>
+        <li><b>✎ EDIT</b> lets you change a country's population, economy, army, missiles and air defense.</li>
+        <li>Press <b>START WAR</b>. Armies, fleets and missiles fight automatically.</li>
+        <li>A side wins when all other sides have no countries left.</li>
         <li>Mouse wheel zooms at the cursor, drag moves the map.</li>
       </ul>
       <button id="btnHelpBack" class="back">← BACK</button>
@@ -47,9 +38,8 @@
     <div id="title">MODERN <span>WARS</span></div>
 
     <div id="score">
-      <div class="sc a"><b>SIDE A</b><span id="aStat">0 countries · 0</span></div>
-      <div id="balance"><div id="balA"></div><div id="balB"></div></div>
-      <div class="sc b"><b>SIDE B</b><span id="bStat">0 countries · 0</span></div>
+      <div id="chips"></div>
+      <div id="balance"></div>
     </div>
 
     <button id="btnMenu" class="b gray">☰ MENU</button>
@@ -75,10 +65,7 @@
     </div>
 
     <aside id="side">
-      <h3 class="ha">SIDE A</h3>
-      <div id="listA"></div>
-      <h3 class="hb">SIDE B</h3>
-      <div id="listB"></div>
+      <div id="sideLists"></div>
       <h3>LOG</h3>
       <div id="log"></div>
     </aside>
@@ -90,7 +77,10 @@
     <div id="tools">
       <button id="toolA" class="b tA on">SIDE A</button>
       <button id="toolB" class="b tB">SIDE B</button>
+      <button id="toolC" class="b tC">SIDE C</button>
+      <button id="toolD" class="b tD">SIDE D</button>
       <button id="toolN" class="b gray">NEUTRAL</button>
+      <button id="toolE" class="b tE">✎ EDIT</button>
       <button id="btnRandom" class="b gray">🎲 RANDOM</button>
       <button id="btnClear" class="b gray">CLEAR</button>
       <button id="btnStart" class="b green">START WAR ▶</button>
@@ -106,6 +96,47 @@
     </div>
   </div>
 </div>
-<script src="script.js"></script>
-</body>
-</html>
+
+<div id="editor" class="hidden">
+  <div class="edbox">
+    <h2 id="edTitle">Country</h2>
+    <div class="edgrid">
+      <label>Side
+        <select id="edSide">
+          <option value="0">Neutral</option>
+          <option value="1">SIDE A</option>
+          <option value="2">SIDE B</option>
+          <option value="3">SIDE C</option>
+          <option value="4">SIDE D</option>
+        </select>
+      </label>
+      <label>Population (millions)
+        <input id="edPop" type="number" step="any" min="0">
+      </label>
+      <label>GDP ($ billions)
+        <input id="edGdp" type="number" step="any" min="0">
+      </label>
+      <label>Army (thousands)
+        <input id="edArmy" type="number" step="any" min="0">
+      </label>
+      <label>Soldier quality (0.5 – 4)
+        <input id="edTech" type="number" step="0.01" min="0.1">
+      </label>
+      <label>Missiles (stock)
+        <input id="edMsl" type="number" step="1" min="0">
+      </label>
+      <label>Missile range (cells, 1 ≈ 55 km)
+        <input id="edRange" type="number" step="1" min="0">
+      </label>
+      <label>Air defense (%)
+        <input id="edAdef" type="number" step="1" min="0" max="95">
+      </label>
+    </div>
+    <div class="edbtns">
+      <button id="edApply" class="b green">APPLY</button>
+      <button id="edAuto" class="b blue">AUTO (from economy)</button>
+      <button id="edReset" class="b gray">RESET</button>
+      <button id="edClose" class="b gray">CLOSE</button>
+    </div>
+  </div>
+</div>
