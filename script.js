@@ -31,8 +31,6 @@ var TOPO_URLS = [
   "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json",
   "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json"
 ];
-var CITY_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_populated_places_simple.geojson";
-var globalCities = [];
 
 /* =====================================================
    რეკლამა (რედაქტორის ველების განბლოკვა)
@@ -47,6 +45,19 @@ var EDIT_FIELDS = ["edPop", "edGdp", "edArmy", "edTech", "edMsl", "edRange", "ed
    თუ ეს ფუნქცია არსებობს, დემო რეკლამა აღარ გამოჩნდება.
    onReward() გამოიძახე, როცა მომხმარებელმა რეკლამა ნახა;
    onFail() — თუ დახურა ან რეკლამა ვერ ჩაიტვირთა.
+
+   მაგალითი (Google AdSense for Games, adBreak) — მხოლოდ
+   საკუთარ საიტზე და დამტკიცების შემდეგ:
+
+   window.MW_showRewardedAd = function (onReward, onFail) {
+     adBreak({
+       type: "reward", name: "unlock-edit",
+       beforeReward: function (showAdFn) { showAdFn(); },
+       adViewed: onReward,
+       adDismissed: onFail,
+       adBreakDone: function (info) { if (info.breakStatus !== "viewed") onFail(); }
+     });
+   };
    ===================================================== */
 
 /* =====================================================
@@ -127,6 +138,7 @@ var MIL = {
 
 /* =====================================================
    მსოფლიოს სამხედრო რეიტინგი (1 = ყველაზე ძლიერი)
+   (Global Firepower-ის მიახლოებით; შეცვალე რიგი სურვილისამებრ)
    ===================================================== */
 var RANK = [
   "United States of America", "Russia", "China", "India", "South Korea",
@@ -164,18 +176,21 @@ Object.keys(DATA).forEach(function (k) { LOOK[norm(k)] = DATA[k]; });
 Object.keys(MIL).forEach(function (k) { LOOKMIL[norm(k)] = MIL[k]; });
 RANK.forEach(function (n, i) { RANKIDX[norm(n)] = i + 1; });
 
+// სამხედრო ძალა რეიტინგის მიხედვით (1 = 12000)
 function rankPower(r) {
   if (r <= 10) return 12000 * Math.pow(0.93, r - 1);
   if (r <= 40) return 6250 * Math.pow(0.9, r - 10);
   return 265 * Math.pow(0.97, r - 40);
 }
 
+// რაკეტები: მარაგი, დაშორება (უჯრებში), საჰაერო თავდაცვა
 function deriveMissiles(c) {
   c.msl0 = Math.round(Math.min(400, 4 + c.power0 * 0.02 + c.gdp * 0.01));
   c.mrange = (c.power0 >= 3000 ? 60 : (c.power0 >= 800 ? 36 : 20)) * K;
   c.adef = Math.max(0.1, Math.min(0.75, 0.15 + 0.5 * (1 - Math.exp(-c.gdppc / 25000))));
 }
 
+// მოსახლეობა → ჯარის მასა; რეიტინგი → საერთო ძალა; მშპ → ხარისხი/აღდგენა/ფლოტი
 function applyStats(c) {
   var key = norm(c.name);
   if (ALIAS[key]) key = ALIAS[key];
@@ -206,6 +221,7 @@ function applyStats(c) {
   deriveMissiles(c);
 }
 
+// ეკონომიკიდან ავტომატური გადათვლა (რეიტინგის გარეშე)
 function autoFromEconomy(c) {
   c.gdppc = c.gdp / Math.max(0.001, c.pop) * 1000;
   var techGdp = 0.5 + 0.75 * (1 - Math.exp(-c.gdppc / 30000));
@@ -230,6 +246,7 @@ function saveCustomAll(d) {
 function snapDef(c) {
   return { pop: c.pop, gdp: c.gdp, troops0: c.troops0, tech: c.tech, msl0: c.msl0, mrange: c.mrange, adef: c.adef };
 }
+// შენახვისას დაშორება კილომეტრებშია (გარჩევადობისგან დამოუკიდებელი)
 function toSaved(c) {
   return {
     pop: c.pop, gdp: c.gdp, troops0: c.troops0, tech: c.tech, msl0: c.msl0,
@@ -389,6 +406,7 @@ function decodeTopo(topo) {
   return out;
 }
 
+// 180° მერიდიანის გადაკვეთის გასწორება
 function unwrapRing(ring) {
   var out = [], off = 0, prev = ring[0][0];
   for (var i = 0; i < ring.length; i++) {
@@ -472,7 +490,7 @@ function buildWorld(topo) {
       name: f.name, cells: cnt, n0: cnt, sx: 0, sy: 0, sx0: 0, sy0: 0,
       army: 0, side: 0, alive: true, color: "#777", shield: 0, surge: 0, disrupt: 0,
       pop: 1, gdp: 3, gdppc: 3000, tech: 0.6, mil: 1, troops0: 25, rank: 0, power0: 10,
-      msl0: 5, mrange: 20 * K, adef: 0.2, missiles: 0, edited: false, def: null, cities: []
+      msl0: 5, mrange: 20 * K, adef: 0.2, missiles: 0, edited: false, def: null
     };
     applyStats(c);
     c.def = snapDef(c);
@@ -521,7 +539,6 @@ function loadWorld(i) {
       el("lobbyMsg").textContent = "Building the map…";
       setTimeout(function () {
         buildWorld(topo);
-        loadCitiesData();
         drawBase();
         dirty = false;
         paintLobbyMap();
@@ -539,103 +556,6 @@ function paintLobbyMap() {
   lc.width = cv.width;
   lc.height = cv.height;
   lc.getContext("2d").drawImage(base, 0, 0, lc.width, lc.height);
-}
-
-/* ---------- ქალაქები ---------- */
-
-function cellFromLonLat(lon, lat) {
-  var c = Math.round((lon - LON0) / DL - 0.5);
-  var r = Math.round((LAT1 - lat) / DL - 0.5);
-  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return -1;
-  var i = r * COLS + c;
-  if (land[i]) return i;
-  for (var q = 0; q < NEAR8.length && q < 200; q++) {
-    var rr = r + NEAR8[q][0], cc = c + NEAR8[q][1];
-    if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
-    var j = rr * COLS + cc;
-    if (land[j]) return j;
-  }
-  return -1;
-}
-
-function loadCitiesData() {
-  fetch(CITY_URL)
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (gj) {
-      if (!gj || !gj.features) return;
-      globalCities.length = 0;
-      countries.forEach(function (c) { c.cities = []; });
-      gj.features.forEach(function (f) {
-        if (!f.geometry || f.geometry.type !== "Point") return;
-        var lon = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
-        var cell = cellFromLonLat(lon, lat);
-        if (cell < 0) return;
-        var k = owner[cell];
-        if (k < 0 || !countries[k]) return;
-        var p = f.properties || {};
-        var cap = p.adm0cap === 1 || /capital/i.test(p.featurecla || "");
-        var city = { cell: cell, pop: p.pop_max || p.POP_MAX || 0, cap: !!cap };
-        countries[k].cities.push(city);
-        globalCities.push(city);
-      });
-      countries.forEach(function (c) {
-        c.cities.sort(function (a, b) {
-          return (b.cap ? 1e15 : 0) + b.pop - ((a.cap ? 1e15 : 0) + a.pop);
-        });
-        if (c.cities.length > 16) c.cities.length = 16;
-      });
-      dirty = true;
-    })
-    .catch(function () { /* ქალაქების გარეშეც თამაში მუშაობს */ });
-}
-
-function centroidCell(k) {
-  var c = countries[k];
-  var r = Math.max(0, Math.min(ROWS - 1, Math.round(c.sy / Math.max(1, c.cells))));
-  var cc = Math.max(0, Math.min(COLS - 1, Math.round(c.sx / Math.max(1, c.cells))));
-  return r * COLS + cc;
-}
-
-function bakeScorch(cell) {
-  var g = bctx;
-  g.setTransform(SS, 0, 0, SS, 0, 0);
-  var r = (cell / COLS) | 0, c = cell - r * COLS;
-  var rad = Math.max(1, Math.round(1.6 * K));
-  for (var dr = -rad; dr <= rad; dr++) {
-    for (var dc = -rad; dc <= rad; dc++) {
-      var dist = Math.abs(dr) + Math.abs(dc);
-      if (dist > rad * 1.4) continue;
-      var rr = r + dr, cc = c + dc;
-      if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
-      var j = rr * COLS + cc;
-      if (!land[j]) continue;
-      var a = Math.max(0.12, 0.55 * (1 - dist / (rad * 1.4 + 0.001)));
-      g.fillStyle = "rgba(15,10,8," + a + ")";
-      g.fillRect(cc * CELL, rr * CELL, CELL, CELL);
-    }
-  }
-}
-
-function drawCities() {
-  if (!globalCities.length) return;
-  var capR = Math.max(1.1, 3.4 / Math.pow(view.z, 0.5));
-  var cityR = Math.max(0.6, 1.5 / Math.pow(view.z, 0.5));
-  for (var i = 0; i < globalCities.length; i++) {
-    var ci = globalCities[i];
-    if (!land[ci.cell]) continue;
-    var r = (ci.cell / COLS) | 0, cc = ci.cell - r * COLS;
-    var x = (cc + 0.5) * CELL, y = (r + 0.5) * CELL;
-    ctx.beginPath();
-    ctx.arc(x, y, ci.cap ? capR : cityR, 0, Math.PI * 2);
-    ctx.fillStyle = ci.cap ? "#ffffff" : "rgba(255,255,255,0.72)";
-    ctx.fill();
-    if (ci.cap) {
-      var ok = owner[ci.cell];
-      ctx.lineWidth = 0.7 / Math.sqrt(view.z);
-      ctx.strokeStyle = ok >= 0 ? countries[ok].color : "#fff";
-      ctx.stroke();
-    }
-  }
 }
 
 /* ---------- ხატვა: ძირითადი ფენა ---------- */
@@ -686,6 +606,7 @@ function drawBase() {
   strokePaths(g, bp, cp);
 }
 
+// ცვლილების შემდეგ მხოლოდ შეცვლილი უჯრების გადახატვა
 function repaintCells(list) {
   stampN++;
   var set = [];
@@ -735,6 +656,8 @@ function zoomAt(sx, sy, f) {
 
 /* =====================================================
    ფლოტი: ტიპები, შემადგენლობა
+   CV = ავიამზიდი, DD = გამანადგურებელი,
+   SS = წყალქვეშა ნავი, LS = სადესანტო გემი
    ===================================================== */
 
 var TYPES = ["CV", "DD", "SS", "LS"];
@@ -876,17 +799,17 @@ function drawFleets(now) {
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
 
-    if (cntType(f, "CV")) {
+    if (cntType(f, "CV")) {                       // ავიამზიდი: თეთრი წრე
       ctx.beginPath();
       ctx.arc(sz * 0.05, 0, sz * 0.26, 0, Math.PI * 2);
       ctx.fillStyle = "#fff";
       ctx.fill();
     }
-    if (cntType(f, "LS")) {
+    if (cntType(f, "LS")) {                       // სადესანტო: კვადრატი
       ctx.fillStyle = "#ffd45c";
       ctx.fillRect(-sz * 0.62, -sz * 0.16, sz * 0.3, sz * 0.32);
     }
-    if (cntType(f, "SS")) {
+    if (cntType(f, "SS")) {                       // წყალქვეშა: ბნელი წერტილი
       ctx.beginPath();
       ctx.arc(-sz * 0.25, 0, sz * 0.12, 0, Math.PI * 2);
       ctx.fillStyle = "#0a1a2a";
@@ -927,6 +850,7 @@ function drawShots(now) {
   });
 }
 
+// რაკეტის ტრაექტორია (რკალი)
 function msPoint(m, u) {
   var dx = m.x2 - m.x1, dy = m.y2 - m.y1;
   var len = Math.sqrt(dx * dx + dy * dy);
@@ -1065,9 +989,9 @@ function render() {
   drawShots(now);
   drawRockets(now);
   drawFx(now);
-  drawCities();
   drawFleets(now);
 
+  // ქვეყნების სახელები (ეკრანის კოორდინატებში)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   var rect = cv.getBoundingClientRect();
   if (rect.width > 0) {
@@ -1091,6 +1015,7 @@ function render() {
       ctx.fillText(ct.name, x, y);
     }
 
+    // ფლოტის შემადგენლობა (ახლოს მიზუმებისას)
     if (view.z >= 2.2) {
       ctx.font = "bold " + Math.round(9 * scale) + "px Arial";
       for (n = 0; n < fleets.length; n++) {
@@ -1137,12 +1062,12 @@ function rebuildTargets() {
           if (oj !== o) {
             var sj = sideArr[oj];
             if (sj === so) {
-              allyMat[o * 512 + oj] = 1;
+              allyMat[o * 512 + oj] = 1;               // მოკავშირე მეზობელი
             } else if (sj !== 0) {
               tg[o].push(j);
               tsrc[o].push(i);
               threat[oj]++;
-              attMat[oj * 512 + o] = 1;
+              attMat[oj * 512 + o] = 1;                 // o თავს ესხმის oj-ს
               if (frontList.length < 4000 && (n & 3) === 0) frontList.push(j);
             }
           }
@@ -1163,6 +1088,7 @@ function rebuildTargets() {
   }
 }
 
+// რამდენი მოკავშირე უტევს იმავე მტერს ერთდროულად
 function coordOf(a, d) {
   var cnt = 0, s = sideArr[a];
   for (var m = 0; m < countries.length; m++) {
@@ -1223,6 +1149,7 @@ function jitterEnemyCell(t0, side, rad) {
   return -1;
 }
 
+// გაშვების წერტილი: ქვეყნის ყველაზე ახლო სანაპირო (ან ცენტრი)
 function launchSite(k, t) {
   var A = countries[k], ports = coastOf[k];
   var cr = Math.max(0, Math.min(ROWS - 1, Math.round(A.sy / Math.max(1, A.cells))));
@@ -1265,6 +1192,7 @@ function salvoDur(src, t) {
   return 500 + dist * 28 / K;
 }
 
+// მიწისზედა დარტყმა
 function fireSalvo(k, src, t, n) {
   var A = countries[k], dk = owner[t];
   if (dk < 0) return;
@@ -1285,8 +1213,6 @@ function fireSalvo(k, src, t, n) {
     dmg = hitsN * (2 + 0.004 * D.army) * (0.8 + 0.4 * Math.min(1.5, A.tech));
     D.army = Math.max(0, D.army - dmg);
     D.disrupt = 3;
-    var scorchCell = t;
-    setTimeout(function () { bakeScorch(scorchCell); }, dur + 60);
   }
   if (n >= 3 && tickCount - (lastMslLog[k] === undefined ? -99 : lastMslLog[k]) > 6) {
     lastMslLog[k] = tickCount;
@@ -1295,51 +1221,32 @@ function fireSalvo(k, src, t, n) {
   }
 }
 
-// მიწისზედა დარტყმა: ძებნის მტრის ქალაქებს მანძილის ფარგლებში, საზღვრის გარეშე
 function missileGround(k, n) {
-  var A = countries[k];
-  var sites = [centroidCell(k)];
-  var ports = coastOf[k];
-  for (var p = 0; p < Math.min(6, ports.length); p++) {
-    sites.push(ports[(Math.random() * ports.length) | 0]);
-  }
-
-  var pool = [], total = 0;
-  for (var ci = 0; ci < countries.length; ci++) {
-    if (ci === k) continue;
-    var D = countries[ci];
-    if (!D.alive || sideArr[ci] === 0 || sideArr[ci] === sideArr[k]) continue;
-    var targets = (D.cities && D.cities.length) ? D.cities : [{ cell: centroidCell(ci), pop: 0, cap: false }];
-    for (var ti = 0; ti < targets.length; ti++) {
-      var tc = targets[ti].cell;
-      var bd = Infinity;
-      for (var si = 0; si < sites.length; si++) {
-        var d = cheb(sites[si], tc);
-        if (d < bd) bd = d;
-      }
-      if (bd <= A.mrange) {
-        var w = 1 + Math.log10(Math.max(1, targets[ti].pop)) + (targets[ti].cap ? 3 : 0) + threat[ci] * 0.3;
-        pool.push({ cell: tc, w: w });
-        total += w;
-      }
+  var A = countries[k], t = -1, src = -1;
+  if (tg[k].length && Math.random() < 0.7) {
+    var m = (Math.random() * tg[k].length) | 0;
+    var t0 = tg[k][m];
+    src = tsrc[k][m];
+    t = jitterEnemyCell(t0, sideArr[k], Math.min(A.mrange, 10 * K));
+    if (t < 0 || cheb(src, t) > A.mrange) t = t0;
+  } else {
+    var pool = [];
+    for (var i = 0; i < countries.length; i++) {
+      if (countries[i].alive && sideArr[i] !== 0 && sideArr[i] !== sideArr[k] && coastOf[i].length) pool.push(i);
+    }
+    for (var tries = 0; tries < 4 && pool.length; tries++) {
+      var dk = pool[(Math.random() * pool.length) | 0];
+      var tt = coastOf[dk][(Math.random() * coastOf[dk].length) | 0];
+      var ls = launchSite(k, tt);
+      if (ls.d <= A.mrange) { t = tt; src = ls.cell; break; }
     }
   }
-  if (!pool.length) return false;
-
-  var r = Math.random() * total, chosen = pool[0];
-  for (var q = 0; q < pool.length; q++) {
-    r -= pool[q].w;
-    if (r <= 0) { chosen = pool[q]; break; }
-  }
-  var src = sites[0], bd2 = Infinity;
-  for (var s2 = 0; s2 < sites.length; s2++) {
-    var d2 = cheb(sites[s2], chosen.cell);
-    if (d2 < bd2) { bd2 = d2; src = sites[s2]; }
-  }
-  fireSalvo(k, src, chosen.cell, n);
+  if (t < 0 || src < 0) return false;
+  fireSalvo(k, src, t, n);
   return true;
 }
 
+// გემსაწინააღმდეგო დარტყმა
 function missileShip(k, n) {
   var A = countries[k], bestF = -1, bd = 1e9, srcBest = -1;
   for (var i = 0; i < fleets.length; i++) {
@@ -1464,6 +1371,7 @@ function spawnFleet(k, goalWater, landTarget, frac) {
   var sw = waterAdj(best);
   if (sw < 0) return false;
 
+  // ფლოტის ბიუჯეტი დამოკიდებულია ეკონომიკაზე (მშპ)
   var B = Math.round(Math.min(A.army * 0.10, 40 + A.gdp * 0.03 + A.cells * 0.2 / KK) * frac);
   if (B < 25 || A.army - B < 30) return false;
 
@@ -1488,7 +1396,7 @@ function pickInvasion(k) {
   var side = sideArr[k], pool = [], total = 0;
   for (var i = 0; i < countries.length; i++) {
     if (countries[i].alive && sideArr[i] !== 0 && sideArr[i] !== side && coastOf[i].length) {
-      var w = 1 + threat[i] * 0.5 / KK;
+      var w = 1 + threat[i] * 0.5 / KK;     // მოკავშირეების მიერ უკვე თავდასხმული ქვეყნები უპირატესია
       pool.push([i, w]);
       total += w;
     }
@@ -1607,6 +1515,7 @@ function landing(f) {
     var cell = cand[n], dk = owner[cell], D = countries[dk];
     if (!D.alive || sideArr[dk] === 0 || sideArr[dk] === f.side) continue;
     var dB = defBonus(dk);
+    // ავიამზიდის საჰაერო საფარი და გამანადგურებლების საარტილერიო მხარდაჭერა
     var ratio = (troops * A.tech * (1 + 0.08 * ddN + 0.10 * cvN)) / (D.army * D.tech * 1.25 * dB + 1);
     var lossA = Math.max(0.3 / KK, 0.0045 * D.army * D.tech / KK);
     var lossD = Math.max(0.3 / KK, 0.003 * troops * A.tech / dB / KK);
@@ -1648,6 +1557,7 @@ function navyStep() {
   function hit(fi, si, d) { if (si >= 0) hits.push({ f: fi, s: si, d: d }); }
   function rnd() { return 0.7 + 0.6 * Math.random(); }
 
+  // საზღვაო ბრძოლა: ავიაცია, არტილერია, ტორპედოები, ASW
   for (i = 0; i < n; i++) {
     var F = fleets[i], bestJ = -1, bd = 99 * K;
     for (j = 0; j < n; j++) {
@@ -1687,6 +1597,7 @@ function navyStep() {
     }
   }
 
+  // სანაპირო არტილერია
   var SR = Math.round(2 * K);
   for (i = 0; i < n; i++) {
     var Fi = fleets[i];
@@ -1711,6 +1622,7 @@ function navyStep() {
     }
   }
 
+  // დანაკარგების გამოყენება
   hits.forEach(function (h) {
     var fl = fleets[h.f], sp = fl.ships[h.s];
     if (sp.hp <= 0) return;
@@ -1721,6 +1633,7 @@ function navyStep() {
     }
   });
 
+  // განადგურებული ფლოტები და უკან დახევა
   var keep = [];
   for (i = 0; i < fleets.length; i++) {
     var X = fleets[i];
@@ -1752,6 +1665,7 @@ function navyStep() {
   }
   fleets = keep;
 
+  // გადაადგილება
   var out = [];
   for (i = 0; i < fleets.length; i++) {
     var sh = fleets[i];
@@ -1772,6 +1686,7 @@ function navyStep() {
         landing(sh);
         continue;
       }
+      // თავდაცვითი ფლოტი: ეძებს ახლომდებარე მტრის ფლოტს
       if (bfsBudget > 0) {
         var cu = fleetCell(sh), bestE = -1, bdd = 15 * K;
         for (j = 0; j < fleets.length; j++) {
@@ -1827,8 +1742,8 @@ function aidStep() {
       if (give < 3) continue;
       Y.army -= give;
       X.army += give;
-      X.shield = 4;
-      X.surge = 4;
+      X.shield = 4;      // დროებითი თავდაცვის ფარი
+      X.surge = 4;       // დროებითი შეტევის ზრდა
       arcs.push({ a: yk, b: needy[n], t: now });
       if (tickCount - lastAidLog > 12) {
         addLog("🤝 " + Y.name + " sent " + Math.round(give) + "k troops and air cover to " + X.name);
@@ -1896,14 +1811,18 @@ function simTick() {
     }
   });
 
+  // რაკეტები
   missileStep();
 
+  // ფლოტი
   navySpawn();
   if (tickCount % 2 === 0) navyDefend();
   navyStep();
 
+  // მოკავშირეების დახმარება
   if (tickCount % 2 === 0) aidStep();
 
+  // ჯარის და რაკეტების აღდგენა
   countries.forEach(function (c) {
     if (!c.alive || c.side === 0) return;
     var regen = c.troops0 * 0.004 + c.gdp * 0.0004 + 0.1;
@@ -1919,6 +1838,7 @@ function simTick() {
     pending.length = 0;
   }
 
+  // გამარჯვება: დარჩენილი მხოლოდ ერთი მხარე
   var aliveBy = [0, 0, 0, 0, 0];
   countries.forEach(function (c) { if (c.alive && c.side > 0) aliveBy[c.side]++; });
   var live = [];
@@ -2093,6 +2013,7 @@ function buildAdModal() {
   document.body.appendChild(m);
 }
 
+// რეკლამის ჩვენება; onReward გამოიძახება, როცა მომხმარებელმა ნახა
 function showRewardedAd(onReward) {
   if (!ADS_ENABLED) { onReward(); return; }
   if (adBusy) return;
@@ -2109,6 +2030,7 @@ function showRewardedAd(onReward) {
     if (ok) onReward();
   }
 
+  // რეალური რეკლამის ქსელი (თუ ჩართე)
   if (typeof window.MW_showRewardedAd === "function") {
     try {
       window.MW_showRewardedAd(function () { finish(true); }, function () { finish(false); });
@@ -2116,6 +2038,7 @@ function showRewardedAd(onReward) {
     } catch (e) { /* დემო რეკლამა */ }
   }
 
+  // დემო რეკლამა
   var m = rawEl("adModal"), bar = rawEl("adBar"), txt = rawEl("adTxt");
   var claim = rawEl("adClaim"), cancel = rawEl("adCancel");
   if (!m || !bar || !txt || !claim || !cancel) { finish(true); return; }
@@ -2188,6 +2111,7 @@ function initAdUI() {
       if (inp.readOnly) { inp.blur(); requestUnlock(id); }
     });
   });
+  // დაშორება ახლა კილომეტრებშია
   var rl = rawEl("edRange");
   if (rl && rl.parentNode && rl.parentNode.childNodes[0] && rl.parentNode.childNodes[0].nodeType === 3) {
     rl.parentNode.childNodes[0].nodeValue = "Missile range (km)\n";
@@ -2385,6 +2309,9 @@ function startWar() {
 }
 
 /* ---------- მაუსი ---------- */
+/* ---------- MAP INPUT: MOUSE + MOBILE TOUCH ---------- */
+
+cv.style.touchAction = "none";
 
 function canvasPoint(e) {
   var rc = cv.getBoundingClientRect();
@@ -2396,55 +2323,312 @@ function canvasPoint(e) {
 
 function cellFromEvent(e) {
   if (!landList.length) return -1;
+
   var p = canvasPoint(e);
-  var x = (p.x - view.x) / view.z, y = (p.y - view.y) / view.z;
-  var c = Math.floor(x / CELL), r = Math.floor(y / CELL);
+  var x = (p.x - view.x) / view.z;
+  var y = (p.y - view.y) / view.z;
+
+  var c = Math.floor(x / CELL);
+  var r = Math.floor(y / CELL);
+
   if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return -1;
+
   var i = r * COLS + c;
   return land[i] ? i : -1;
 }
 
 function setHover(k) {
   if (k === hoverK) return;
+
   hoverK = k;
   hoverCells = [];
+
   if (k >= 0 && phase === "setup") {
     for (var n = 0; n < landList.length; n++) {
-      if (owner[landList[n]] === k) hoverCells.push(landList[n]);
+      if (owner[landList[n]] === k) {
+        hoverCells.push(landList[n]);
+      }
     }
   }
 }
 
 function showTip(e, i) {
   var tip = el("tip");
-  if (i < 0) { tip.classList.add("hidden"); return; }
+
+  if (i < 0) {
+    tip.classList.add("hidden");
+    return;
+  }
+
   var C = countries[owner[i]];
   var sname = C.side ? SIDE_NAME[C.side] : "Neutral";
   var curMsl = phase === "setup" ? C.msl0 : Math.floor(C.missiles);
-  var text = "<b>" + C.name + "</b> · " + sname + (C.edited ? " ✎" : "") +
-    "<br>Population: " + fmtPop(C.pop) + " · GDP: " + fmtGdp(C.gdp) +
-    "<br>Military rank: " + (C.rank ? "#" + C.rank : "—") + " · Power: " + fmtPow(C.power0) +
-    "<br>Soldier quality: " + C.tech.toFixed(2) + " · Cells: " + C.cells +
-    "<br>Missiles: " + curMsl + " · Range ~" + Math.round(C.mrange * 55 / K) + " km · Air def " + Math.round(C.adef * 100) + "%";
-  if (phase !== "setup") text += "<br>Army: " + Math.round(C.army) + "k";
-  else text += "<br>Army: " + C.troops0 + "k<br>Click to " + (tool === 9 ? "edit" : "set as " + toolLabel());
+
+  var text =
+    "<b>" + C.name + "</b> · " + sname +
+    (C.edited ? " ✎" : "") +
+    "<br>Population: " + fmtPop(C.pop) +
+    " · GDP: " + fmtGdp(C.gdp) +
+    "<br>Military rank: " + (C.rank ? "#" + C.rank : "—") +
+    " · Power: " + fmtPow(C.power0) +
+    "<br>Soldier quality: " + C.tech.toFixed(2) +
+    " · Cells: " + C.cells +
+    "<br>Missiles: " + curMsl +
+    " · Range ~" + Math.round(C.mrange * 55 / K) +
+    " km · Air def " + Math.round(C.adef * 100) + "%";
+
+  if (phase !== "setup") {
+    text += "<br>Army: " + Math.round(C.army) + "k";
+  } else {
+    text += "<br>Army: " + C.troops0 + "k<br>Click to " +
+      (tool === 9 ? "edit" : "set as " + toolLabel());
+  }
+
   tip.innerHTML = text;
   tip.classList.remove("hidden");
+
   var box = el("mapBox").getBoundingClientRect();
-  var left = e.clientX - box.left + 14, top = e.clientY - box.top + 14;
-  if (left > box.width - 260) left = e.clientX - box.left - 260;
+  var left = e.clientX - box.left + 14;
+  var top = e.clientY - box.top + 14;
+
+  if (left > box.width - 260) {
+    left = e.clientX - box.left - 260;
+  }
+
   tip.style.left = left + "px";
   tip.style.top = top + "px";
 }
 
 function onMapClick(i) {
   if (i < 0 || phase !== "setup") return;
+
   var k = owner[i];
-  if (tool === 9) { openEditor(k); return; }
+
+  if (tool === 9) {
+    openEditor(k);
+    return;
+  }
+
   setSide(k, tool);
   updateSideUI();
-  setMsg(countries[k].name + " → " + (tool ? SIDE_NAME[tool] : "Neutral"));
+
+  setMsg(countries[k].name + " → " +
+    (tool ? SIDE_NAME[tool] : "Neutral"));
 }
+
+/* MOBILE POINTER TRACKING */
+
+var activeMapPointers = Object.create(null);
+var mapGesture = null;
+var ignoreMapTapUntil = 0;
+
+function mapPointerIds() {
+  return Object.keys(activeMapPointers);
+}
+
+function startMapPinch() {
+  var ids = mapPointerIds();
+  if (ids.length < 2) return;
+
+  var a = activeMapPointers[ids[0]];
+  var b = activeMapPointers[ids[1]];
+
+  var dx = b.x - a.x;
+  var dy = b.y - a.y;
+
+  var rc = cv.getBoundingClientRect();
+
+  var midClientX = (a.x + b.x) / 2;
+  var midClientY = (a.y + b.y) / 2;
+
+  var midX = (midClientX - rc.left) * cv.width / rc.width;
+  var midY = (midClientY - rc.top) * cv.height / rc.height;
+
+  mapGesture = {
+    distance: Math.max(1, Math.sqrt(dx * dx + dy * dy)),
+    worldX: (midX - view.x) / view.z,
+    worldY: (midY - view.y) / view.z
+  };
+
+  pdrag = null;
+  el("tip").classList.add("hidden");
+}
+
+/* POINTER DOWN */
+
+cv.addEventListener("pointerdown", function (e) {
+  if (!landList.length) return;
+
+  activeMapPointers[e.pointerId] = {
+    x: e.clientX,
+    y: e.clientY
+  };
+
+  try {
+    cv.setPointerCapture(e.pointerId);
+  } catch (err) {}
+
+  if (mapPointerIds().length >= 2) {
+    startMapPinch();
+    return;
+  }
+
+  pdrag = {
+    pointerId: e.pointerId,
+    pointerType: e.pointerType,
+    cx: e.clientX,
+    cy: e.clientY,
+    vx: view.x,
+    vy: view.y,
+    moved: false,
+    btn: e.button
+  };
+});
+
+/* POINTER MOVE */
+
+cv.addEventListener("pointermove", function (e) {
+  if (activeMapPointers[e.pointerId]) {
+    activeMapPointers[e.pointerId].x = e.clientX;
+    activeMapPointers[e.pointerId].y = e.clientY;
+  }
+
+  /* TWO-FINGER ZOOM */
+  if (mapGesture && mapPointerIds().length >= 2) {
+    var ids = mapPointerIds();
+    var a = activeMapPointers[ids[0]];
+    var b = activeMapPointers[ids[1]];
+
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    var distance = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+
+    var rc = cv.getBoundingClientRect();
+
+    var midClientX = (a.x + b.x) / 2;
+    var midClientY = (a.y + b.y) / 2;
+
+    var midX = (midClientX - rc.left) * cv.width / rc.width;
+    var midY = (midClientY - rc.top) * cv.height / rc.height;
+
+    var newZoom = mapGesture.distance > 0
+      ? view.z * (distance / mapGesture.distance)
+      : view.z;
+
+    view.z = Math.max(1, Math.min(ZMAX, newZoom));
+
+    view.x = midX - mapGesture.worldX * view.z;
+    view.y = midY - mapGesture.worldY * view.z;
+
+    clampView();
+
+    el("tip").classList.add("hidden");
+    return;
+  }
+
+  /* ONE-FINGER DRAG */
+  if (pdrag && pdrag.pointerId === e.pointerId) {
+    var dxp = e.clientX - pdrag.cx;
+    var dyp = e.clientY - pdrag.cy;
+
+    var threshold = pdrag.pointerType === "touch" ? 8 : 5;
+
+    if (!pdrag.moved &&
+        Math.sqrt(dxp * dxp + dyp * dyp) > threshold) {
+      pdrag.moved = true;
+    }
+
+    if (pdrag.moved) {
+      if (view.z > 1) {
+        var rc2 = cv.getBoundingClientRect();
+
+        view.x = pdrag.vx + dxp * cv.width / rc2.width;
+        view.y = pdrag.vy + dyp * cv.height / rc2.height;
+
+        clampView();
+        el("tip").classList.add("hidden");
+      }
+
+      return;
+    }
+  }
+
+  /* MOUSE HOVER */
+  if (e.pointerType !== "touch") {
+    var i = cellFromEvent(e);
+    showTip(e, i);
+    setHover(i >= 0 ? owner[i] : -1);
+  }
+});
+
+/* POINTER UP */
+
+cv.addEventListener("pointerup", function (e) {
+  var wasPinching = !!mapGesture;
+
+  delete activeMapPointers[e.pointerId];
+
+  try {
+    cv.releasePointerCapture(e.pointerId);
+  } catch (err) {}
+
+  if (wasPinching) {
+    mapGesture = null;
+    pdrag = null;
+    ignoreMapTapUntil = Date.now() + 350;
+    return;
+  }
+
+  var d = pdrag;
+
+  if (!d || d.pointerId !== e.pointerId) return;
+
+  pdrag = null;
+
+  if (d.moved || Date.now() < ignoreMapTapUntil) return;
+  if (d.btn !== 0 && d.pointerType !== "touch") return;
+
+  onMapClick(cellFromEvent(e));
+});
+
+/* POINTER CANCEL */
+
+cv.addEventListener("pointercancel", function (e) {
+  delete activeMapPointers[e.pointerId];
+
+  pdrag = null;
+  mapGesture = null;
+  ignoreMapTapUntil = Date.now() + 350;
+});
+
+/* POINTER LEAVE */
+
+cv.addEventListener("pointerleave", function () {
+  if (mapPointerIds().length) return;
+
+  el("tip").classList.add("hidden");
+  setHover(-1);
+});
+
+/* MOUSE WHEEL ZOOM */
+
+cv.addEventListener("wheel", function (e) {
+  e.preventDefault();
+
+  if (!landList.length) return;
+
+  var p = canvasPoint(e);
+
+  zoomAt(
+    p.x,
+    p.y,
+    e.deltaY < 0 ? 1.25 : 1 / 1.25
+  );
+}, { passive: false });
+
+cv.addEventListener("contextmenu", function (e) {
+  e.preventDefault();
+});
 
 cv.addEventListener("pointerdown", function (e) {
   if (!landList.length) return;
