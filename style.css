@@ -73,7 +73,7 @@ body {
 }
 .lbox h1 span { color: #3cff82; }
 
-.menu { display: flex; flex-direction: column; gap: 10px; max-width: 380px; }
+.menu { display: flex; flex-direction: column; gap: 10px; max-width: 420px; }
 .mi {
   padding: 15px 18px;
   text-align: left;
@@ -116,7 +116,7 @@ body {
 
 /* ================= GAME ================= */
 
-#wrap { max-width: 1250px; margin: 0 auto; padding: 12px; }
+#wrap { max-width: 1280px; margin: 0 auto; padding: 12px; }
 
 #top {
   display: flex;
@@ -133,23 +133,30 @@ body {
 #title { font-size: 20px; font-weight: 800; letter-spacing: 4px; }
 #title span { color: #3cff82; }
 
-#score { flex: 1; min-width: 280px; display: flex; align-items: center; gap: 12px; }
-.sc { display: flex; flex-direction: column; font-size: 11px; letter-spacing: 1px; white-space: nowrap; }
-.sc b { font-size: 13px; letter-spacing: 3px; }
-.sc.a b { color: #4ea0f5; }
-.sc.b { text-align: right; }
-.sc.b b { color: #f05a5a; }
-.sc span { color: #9fb4c9; }
+#score { flex: 1; min-width: 300px; display: flex; flex-direction: column; gap: 8px; }
+#chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  background: rgba(255,255,255,0.04);
+  border-left: 4px solid;
+  border-radius: 6px;
+}
+.chip b { font-size: 12px; letter-spacing: 3px; }
+.chip span { color: #9fb4c9; }
+.hint { font-size: 12px; color: #6f849a; }
 #balance {
-  flex: 1;
   display: flex;
   height: 10px;
   overflow: hidden;
   background: #2a3442;
   border-radius: 6px;
 }
-#balA { background: linear-gradient(90deg, #2f78c8, #4ea0f5); width: 0; transition: width 0.4s; }
-#balB { background: linear-gradient(90deg, #f05a5a, #b83030); width: 0; margin-left: auto; transition: width 0.4s; }
+#balance div { height: 100%; transition: width 0.4s; }
 
 #main { display: flex; gap: 12px; align-items: flex-start; }
 #mapBox {
@@ -216,17 +223,15 @@ body {
 #ovText { font-size: 15px; color: #9fc4ea; }
 
 #side {
-  width: 260px;
+  width: 270px;
   padding: 14px;
   background: rgba(10, 20, 32, 0.9);
   border: 1px solid rgba(120, 170, 220, 0.22);
   border-radius: 14px;
 }
 #side h3 { margin: 10px 0 6px; font-size: 12px; letter-spacing: 3px; color: #9fc4ea; }
-#side h3:first-child { margin-top: 0; }
-#side h3.ha { color: #4ea0f5; }
-#side h3.hb { color: #f05a5a; }
-#listA, #listB { max-height: 170px; overflow-y: auto; }
+#sideLists h3:first-child { margin-top: 0; }
+.lst { max-height: 150px; overflow-y: auto; }
 
 .row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; font-size: 12px; border-radius: 6px; }
 .row i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
@@ -236,7 +241,7 @@ body {
 .row.dead { opacity: 0.4; text-decoration: line-through; }
 .empty { padding: 4px 6px; font-size: 12px; color: #6f849a; }
 
-#log { max-height: 140px; overflow-y: auto; font-size: 11px; line-height: 1.5; color: #b9cde3; }
+#log { max-height: 160px; overflow-y: auto; font-size: 11px; line-height: 1.5; color: #b9cde3; }
 #log div { padding: 2px 0; border-bottom: 1px solid rgba(120, 170, 220, 0.1); }
 
 #bar {
@@ -271,10 +276,100 @@ body {
 .gray  { background: linear-gradient(135deg, #3b4a5e, #27323f); }
 .tA { background: linear-gradient(135deg, #3b8fe0, #1f5fa8); }
 .tB { background: linear-gradient(135deg, #f05a5a, #a82626); }
+.tC { background: linear-gradient(135deg, #3fcf6a, #1f8a3d); }
+.tD { background: linear-gradient(135deg, #f0b030, #b57a10); }
+.tE { background: linear-gradient(135deg, #8e6fd0, #5a3fa0); }
 .b.on { border-color: #fff; box-shadow: 0 0 14px rgba(255,255,255,0.45); }
+
+/* ================= EDITOR ================= */
+
+#editor {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 8, 16, 0.78);
+  backdrop-filter: blur(3px);
+}
+.edbox {
+  width: 480px;
+  max-width: 94%;
+  max-height: 94vh;
+  overflow-y: auto;
+  padding: 24px;
+  background: linear-gradient(160deg, #0e1b2c, #0b1522);
+  border: 1px solid rgba(120, 170, 220, 0.35);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255,255,255,0.05);
+}
+.edbox h2 {
+  margin: 0 0 18px;
+  padding-bottom: 12px;
+  font-size: 20px;
+  letter-spacing: 3px;
+  color: #ffd45c;
+  border-bottom: 1px solid rgba(120, 170, 220, 0.18);
+}
+.edgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.edgrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #9fc4ea;
+}
+.edgrid label:first-child { grid-column: 1 / -1; }
+.edgrid input, .edgrid select {
+  padding: 10px 11px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: #16314f;
+  border: 1px solid rgba(120, 170, 220, 0.35);
+  border-radius: 9px;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.edgrid input:focus, .edgrid select:focus {
+  border-color: #5aa9ff;
+  background: #1c3a5c;
+}
+.edgrid select {
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #9fc4ea 50%), linear-gradient(135deg, #9fc4ea 50%, transparent 50%);
+  background-position: calc(100% - 16px) calc(50% - 2px), calc(100% - 11px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.edbtns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.edbtns .b { flex: 1; min-width: 110px; justify-content: center; }
+
+/* ad-lock styling injected by JS reuses these */
+.adlocked input { opacity: 0.55; cursor: pointer; background: #13263d !important; }
+.adlockbtn {
+  margin-top: 5px;
+  padding: 6px 9px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #ffd45c;
+  background: rgba(255, 212, 92, 0.08);
+  border: 1px dashed rgba(255, 212, 92, 0.55);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.adlockbtn:hover { background: rgba(255, 212, 92, 0.22); }
 
 @media (max-width: 860px) {
   #main { flex-direction: column; }
   #side { width: 100%; }
   #mapBox { width: 100%; }
+  .edgrid { grid-template-columns: 1fr; }
+  .edgrid label:first-child { grid-column: 1; }
 }
