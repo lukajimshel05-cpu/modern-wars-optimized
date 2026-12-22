@@ -2763,3 +2763,1115 @@ showMode();
 updateSideUI();
 requestAnimationFrame(loop);
 loadWorld(0);
+/* =====================================================
+   SCENARIO SELECTOR PATCH
+   ჩასვი ძველი JS-ის ბოლოში, loadWorld(0);-ის ქვემოთ.
+   ===================================================== */
+
+
+ var MW_HISTORICAL_MAPS = {
+  1910: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1914.geojson",
+  1942: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1938.geojson"
+};
+
+var MW_SELECTED_SCENARIO = 2026;
+var MW_SCENARIO_MENU = null;
+
+function mwMakeScenarioMenu() {
+  if (MW_SCENARIO_MENU) return MW_SCENARIO_MENU;
+
+  var main = rawEl("mainMenu");
+  if (!main || !main.parentNode) return null;
+
+  var style = document.createElement("style");
+  style.id = "mwScenarioStyles";
+  style.textContent =
+    "#mwScenarioMenu{display:none;box-sizing:border-box;width:min(420px,92vw);padding:22px;" +
+    "border:1px solid rgba(130,180,230,.28);border-radius:16px;background:rgba(9,22,39,.97);" +
+    "color:#fff;text-align:center;flex-direction:column;gap:12px;box-shadow:0 18px 48px rgba(0,0,0,.4)}" +
+    "#mwScenarioMenu .mw-sc-title{font-size:21px;font-weight:900;letter-spacing:2px;margin-bottom:4px}" +
+    "#mwScenarioMenu .mw-sc-sub{font-size:11px;letter-spacing:1px;color:#9db7d4;margin-bottom:8px}" +
+    "#mwScenarioMenu button{width:100%;padding:13px 16px;border:1px solid rgba(120,170,220,.32);" +
+    "border-radius:10px;background:linear-gradient(135deg,#1b3c60,#16304d);color:#fff;" +
+    "font-weight:800;letter-spacing:1.5px;cursor:pointer;transition:filter .15s,transform .15s}" +
+    "#mwScenarioMenu button:hover{filter:brightness(1.2);transform:translateY(-1px)}" +
+    "#mwScenarioMenu button:disabled{opacity:.55;cursor:wait;transform:none}" +
+    "#mwScenarioMenu .mw-sc-back{background:linear-gradient(135deg,#354253,#202b39)}" +
+    "#mwScenarioStatus{min-height:18px;font-size:12px;color:#ffd45c}";
+
+  document.head.appendChild(style);
+
+  var box = document.createElement("div");
+  box.id = "mwScenarioMenu";
+  box.innerHTML =
+    '<div class="mw-sc-title">CHOOSE SCENARIO</div>' +
+    '<div class="mw-sc-sub">SELECT THE WORLD MAP ERA</div>' +
+    '<button type="button" data-scenario="1910">1910</button>' +
+    '<button type="button" data-scenario="1942">1942</button>' +
+    '<button type="button" data-scenario="2026">2026</button>' +
+    '<div id="mwScenarioStatus"></div>' +
+    '<button type="button" class="mw-sc-back" id="mwScenarioBack">BACK</button>';
+
+  main.parentNode.insertBefore(box, main.nextSibling);
+
+  box.querySelectorAll("button[data-scenario]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      mwChooseScenario(parseInt(btn.getAttribute("data-scenario"), 10));
+    });
+  });
+
+  box.querySelector("#mwScenarioBack").addEventListener("click", function () {
+    box.style.display = "none";
+    main.style.display = "flex";
+
+    var lm = rawEl("lobbyMsg");
+    if (lm) lm.textContent = countries.length + " countries ready.";
+  });
+
+  MW_SCENARIO_MENU = box;
+  return box;
+}
+
+function mwScenarioStatus(message) {
+  var s = rawEl("mwScenarioStatus");
+  if (s) s.textContent = message || "";
+
+  var lm = rawEl("lobbyMsg");
+  if (lm && message) lm.textContent = message;
+}
+
+function mwSetScenarioButtonsDisabled(disabled) {
+  if (!MW_SCENARIO_MENU) return;
+
+  MW_SCENARIO_MENU.querySelectorAll("button[data-scenario]").forEach(function (b) {
+    b.disabled = !!disabled;
+  });
+
+  var back = rawEl("mwScenarioBack");
+  if (back) back.disabled = !!disabled;
+}
+
+function mwEnterSelectedScenario() {
+  if (MW_SCENARIO_MENU) MW_SCENARIO_MENU.style.display = "none";
+
+  var main = rawEl("mainMenu");
+  if (main) main.style.display = "none";
+
+  var help = rawEl("helpMenu");
+  if (help) help.style.display = "none";
+
+  lobbyOpen = false;
+  el("lobby").classList.add("hidden");
+  resetToSetup();
+}
+
+function mwDecodeHistoricalGeoJSON(data) {
+  var out = [];
+
+  (data.features || []).forEach(function (feature) {
+    if (!feature || !feature.geometry) return;
+
+    var geom = feature.geometry;
+    var props = feature.properties || {};
+    var name = props.NAME || props.name || props.ADMIN || props.NAME_EN;
+
+    if (!name) return;
+
+    var rings = [];
+
+    if (geom.type === "Polygon") {
+      (geom.coordinates || []).forEach(function (ring) {
+        rings.push(ring);
+      });
+    } else if (geom.type === "MultiPolygon") {
+      (geom.coordinates || []).forEach(function (poly) {
+        (poly || []).forEach(function (ring) {
+          rings.push(ring);
+        });
+      });
+    } else {
+      return;
+    }
+
+    if (!rings.length) return;
+
+    // SUBJECTO identifies the authority controlling a historical region.
+    var controller = props.SUBJECTO || "";
+
+    if (norm(String(controller)) === norm(String(name))) {
+      controller = "";
+    }
+
+    out.push({
+      name: String(name),
+      rings: rings,
+      controllerName: String(controller || "")
+    });
+  });
+
+  return out;
+}
+
+var MW_HIST_CONTROLLER_ALIASES = {
+  britain: "unitedkingdom",
+  greatbritain: "unitedkingdom",
+  british: "unitedkingdom",
+  britishempire: "unitedkingdom",
+  unitedkingdomofgreatbritainandireland: "unitedkingdom",
+  uk: "unitedkingdom",
+  unitedstates: "unitedstatesofamerica",
+  usa: "unitedstatesofamerica",
+  empireofjapan: "japan",
+  japaneseempire: "japan",
+  japan: "empireofjapan",
+  russianempire: "russia",
+  ussr: "sovietunion",
+  sovietunion: "ussr"
+};
+
+function mwResolveController(name, byName) {
+  if (!name) return -1;
+
+  var key = norm(String(name));
+
+  if (byName[key] !== undefined) {
+    return byName[key];
+  }
+
+  var alias = MW_HIST_CONTROLLER_ALIASES[key];
+
+  if (alias && byName[alias] !== undefined) {
+    return byName[alias];
+  }
+
+  return -1;
+}
+
+function mwBuildHistoricalWorld(data) {
+  land.fill(0);
+  owner.fill(-1);
+
+  countries = [];
+  tg = [];
+  tsrc = [];
+
+  var custom = loadCustomAll();
+  var feats = mwDecodeHistoricalGeoJSON(data);
+
+  feats.forEach(function (f) {
+    if (countries.length >= 500) return;
+
+    if (
+      f.name === "Antarctica" ||
+      f.name === "Fr. S. Antarctic Lands"
+    ) return;
+
+    var k = countries.length;
+    var cnt = rasterize(f.rings, k);
+
+    if (!cnt) return;
+
+    var c = {
+      name: f.name,
+      controllerName: f.controllerName || "",
+      controllerIndex: -1,
+
+      cells: cnt,
+      n0: cnt,
+      sx: 0,
+      sy: 0,
+      sx0: 0,
+      sy0: 0,
+
+      army: 0,
+      side: 0,
+      alive: true,
+      color: "#777",
+      shield: 0,
+      surge: 0,
+      disrupt: 0,
+
+      pop: 1,
+      gdp: 3,
+      gdppc: 3000,
+      tech: 0.6,
+      mil: 1,
+      troops0: 25,
+      rank: 0,
+      power0: 10,
+
+      msl0: 5,
+      mrange: 20 * K,
+      adef: 0.2,
+      missiles: 0,
+      edited: false,
+      def: null
+    };
+
+    applyStats(c);
+    c.def = snapDef(c);
+
+    var saved = custom[c.name];
+    if (validOverride(saved)) {
+      applyOverride(c, saved);
+    }
+
+    countries.push(c);
+    tg.push([]);
+    tsrc.push([]);
+  });
+
+  // მოძებნე მთავარი ქვეყნები.
+  var byName = Object.create(null);
+
+  countries.forEach(function (c, k) {
+    byName[norm(c.name)] = k;
+  });
+
+  // თითოეულ დამოკიდებულ რეგიონს მიაბი მაკონტროლებელი ქვეყანა.
+  countries.forEach(function (c, k) {
+    var controller = mwResolveController(c.controllerName, byName);
+
+    if (controller >= 0 && controller !== k) {
+      c.controllerIndex = controller;
+    }
+  });
+
+  landList = [];
+  coastCells = [];
+
+  for (var i = 0; i < N; i++) {
+    if (!land[i]) continue;
+
+    landList.push(i);
+
+    var o = owner[i];
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    countries[o].sx += col;
+    countries[o].sy += r;
+
+    var coastal =
+      (r > 0 && !land[i - COLS]) ||
+      (r < ROWS - 1 && !land[i + COLS]) ||
+      (col > 0 && !land[i - 1]) ||
+      (col < COLS - 1 && !land[i + 1]);
+
+    if (coastal) coastCells.push(i);
+  }
+
+  coastOf = countries.map(function () {
+    return [];
+  });
+
+  countries.forEach(function (c, k) {
+    c.sx0 = c.sx;
+    c.sy0 = c.sy;
+
+    sideArr[k] = 0;
+    c.color = colorFor(k, 0);
+  });
+
+  ownerInit.set(owner);
+  dirty = true;
+}
+
+// პუპეტის არჩევისას ავტომატურად აირჩევა მთავარი ქვეყანა.
+// მთავარი ქვეყნის არჩევისას მასთან დაკავშირებული რეგიონებიც მიჰყვება.
+setSide = function (k, s) {
+  if (!countries[k]) return;
+
+  var controller = countries[k].controllerIndex;
+
+  if (controller !== undefined && controller >= 0) {
+    k = controller;
+  }
+
+  function applyOne(index) {
+    countries[index].side = s;
+    sideArr[index] = s;
+    countries[index].color = colorFor(index, s);
+  }
+
+  applyOne(k);
+
+  countries.forEach(function (c, index) {
+    if (c.controllerIndex === k) {
+      applyOne(index);
+    }
+  });
+
+  dirty = true;
+};
+
+function mwLoadHistoricalScenario(year) {
+  var url = MW_HISTORICAL_MAPS[year];
+  if (!url) return;
+
+  mwSetScenarioButtonsDisabled(true);
+  mwScenarioStatus("Loading " + year + " historical map...");
+
+  fetch(url)
+    .then(function (response) {
+      if (!response.ok) {
+        throw new Error("HTTP " + response.status);
+      }
+
+      return response.json();
+    })
+    .then(function (data) {
+      if (!data || !Array.isArray(data.features) || !data.features.length) {
+        throw new Error("Historical map data is empty");
+      }
+
+      setTimeout(function () {
+        try {
+          mwBuildHistoricalWorld(data);
+
+          MW_SELECTED_SCENARIO = year;
+
+          drawBase();
+          dirty = false;
+          paintLobbyMap();
+
+          mwScenarioStatus(
+            "Loaded " + countries.length + " historical regions."
+          );
+
+          mwEnterSelectedScenario();
+
+        } catch (err) {
+          console.error("Historical map build failed:", err);
+
+          mwScenarioStatus(
+            "Could not build the historical map: " + err.message
+          );
+
+          mwSetScenarioButtonsDisabled(false);
+        }
+      }, 30);
+    })
+    .catch(function (err) {
+      console.error("Historical map loading failed:", err);
+
+      mwScenarioStatus(
+        "Could not load the historical map. Check your internet and try again."
+      );
+
+      mwSetScenarioButtonsDisabled(false);
+    });
+}
+
+function mwLoadModernScenario(index) {
+  if (index >= TOPO_URLS.length) {
+    mwScenarioStatus(
+      "Could not load the modern world map. Check your internet and try again."
+    );
+
+    mwSetScenarioButtonsDisabled(false);
+    return;
+  }
+
+  fetch(TOPO_URLS[index])
+    .then(function (response) {
+      if (!response.ok) {
+        throw new Error("HTTP " + response.status);
+      }
+
+      return response.json();
+    })
+    .then(function (topo) {
+      setTimeout(function () {
+        try {
+          // Uses the original modern TopoJSON world-map builder.
+          buildWorld(topo);
+
+          MW_SELECTED_SCENARIO = 2026;
+
+          drawBase();
+          dirty = false;
+          paintLobbyMap();
+
+          mwScenarioStatus(
+            "Modern map loaded: " + countries.length + " countries."
+          );
+
+          mwEnterSelectedScenario();
+
+        } catch (err) {
+          console.error("Modern map build failed:", err);
+
+          mwScenarioStatus("Could not build the modern world map.");
+          mwSetScenarioButtonsDisabled(false);
+        }
+      }, 30);
+    })
+    .catch(function () {
+      mwLoadModernScenario(index + 1);
+    });
+}
+
+function mwChooseScenario(year) {
+  if (year === 1910 || year === 1942) {
+    mwLoadHistoricalScenario(year);
+  } else if (year === 2026) {
+    mwSetScenarioButtonsDisabled(true);
+    mwScenarioStatus("Loading modern world map...");
+    mwLoadModernScenario(0);
+  }
+}
+
+// ძველი ღილაკის დიზაინი რჩება; იცვლება მხოლოდ მისი click ფუნქცია.
+function mwReplaceClickHandler(id, handler) {
+  var oldButton = rawEl(id);
+
+  if (!oldButton || !oldButton.parentNode) {
+    return null;
+  }
+
+  var newButton = oldButton.cloneNode(true);
+  oldButton.parentNode.replaceChild(newButton, oldButton);
+
+  newButton.addEventListener("click", handler);
+  return newButton;
+}
+
+mwMakeScenarioMenu();
+
+mwReplaceClickHandler("btnPlay", function () {
+  lobbyOpen = true;
+
+  el("lobby").classList.remove("hidden");
+
+  var main = rawEl("mainMenu");
+  if (main) main.style.display = "none";
+
+  var help = rawEl("helpMenu");
+  if (help) help.style.display = "none";
+
+  if (MW_SCENARIO_MENU) {
+    MW_SCENARIO_MENU.style.display = "flex";
+  }
+
+  mwScenarioStatus("Choose a scenario.");
+  mwSetScenarioButtonsDisabled(false);
+});
+
+// Random sides აირჩევს მთავარ ქვეყნებს.
+// მათზე დამოკიდებული რეგიონები იმავე მხარეს გადავლენ.
+mwReplaceClickHandler("btnRandom", function () {
+  clearSides();
+
+  var pool = [];
+
+  countries.forEach(function (c, k) {
+    if (
+      (c.controllerIndex === undefined || c.controllerIndex < 0) &&
+      c.cells > 120 * KK
+    ) {
+      pool.push(k);
+    }
+  });
+
+  for (var q = pool.length - 1; q > 0; q--) {
+    var z = (Math.random() * (q + 1)) | 0;
+    var tmp = pool[q];
+
+    pool[q] = pool[z];
+    pool[z] = tmp;
+  }
+
+  var ns = 2 + (Math.random() < 0.5 ? 1 : 0);
+
+  for (var n = 0; n < Math.min(12, pool.length); n++) {
+    setSide(pool[n], (n % ns) + 1);
+  }
+
+  updateSideUI();
+
+  setMsg(
+    "Random sides assigned. Dependent regions follow their controlling country."
+  );
+});
+/* ==========================================
+   HISTORICAL MILITARY BALANCE FIX — 1942
+   ========================================== */
+
+var MW_HISTORICAL_YEAR = 2026;
+
+// ძველი სტატისტიკის ფუნქციის შენახვა
+var MW_originalApplyStats = applyStats;
+
+applyStats = function (c) {
+  MW_originalApplyStats(c);
+
+  if (MW_HISTORICAL_YEAR !== 1942) return;
+
+  var name = norm(c.name);
+
+  var isUSSR = [
+    "ussr",
+    "sovietunion",
+    "unionofsovietsocialistrepublics",
+    "sovietunionussr",
+    "russia"
+  ].indexOf(name) !== -1;
+
+  var isPoland = name === "poland";
+
+  if (isUSSR) {
+    c.pop = 190;
+    c.gdp = 500;
+    c.gdppc = c.gdp / c.pop * 1000;
+    c.mil = 2.0;
+
+    c.rank = 1;
+    c.troops0 = 9000;
+    c.tech = 1.75;
+    c.power0 = c.troops0 * c.tech;
+
+    deriveMissiles(c);
+  }
+
+  if (isPoland) {
+    c.pop = 35;
+    c.gdp = 100;
+    c.gdppc = c.gdp / c.pop * 1000;
+    c.mil = 1.0;
+
+    c.rank = 15;
+    c.troops0 = 1100;
+    c.tech = 1.05;
+    c.power0 = c.troops0 * c.tech;
+
+    deriveMissiles(c);
+  }
+};
+
+// ისტორიული სცენარის არჩევისას წელი წინასწარ მიეთითოს
+var MW_oldHistoricalLoader = mwLoadHistoricalScenario;
+
+mwLoadHistoricalScenario = function (year) {
+  MW_HISTORICAL_YEAR = year;
+  MW_oldHistoricalLoader(year);
+};
+
+// თანამედროვე რუკაზე ისტორიული ბალანსი არ გამოიყენება
+var MW_oldModernLoader = mwLoadModernScenario;
+
+mwLoadModernScenario = function (index) {
+  MW_HISTORICAL_YEAR = 2026;
+  MW_oldModernLoader(index);
+};
+/* =====================================================
+   MEDIEVAL SCENARIOS UPDATE
+   1092 SELJUK
+   1121 DIDGORI
+   1259 MONGOL
+   1683 OTTOMAN
+   ===================================================== */
+
+var MW_MEDIEVAL_ACTIVE = false;
+var MW_MEDIEVAL_YEAR = 2026;
+
+if (typeof MW_HISTORICAL_YEAR === "undefined") {
+  var MW_HISTORICAL_YEAR = 2026;
+}
+
+/* ---------- HISTORICAL MAP DATA ---------- */
+
+MW_HISTORICAL_MAPS = {
+  1092: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1100.geojson",
+  1121: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1100.geojson",
+  1259: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1279.geojson",
+  1683: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1700.geojson",
+
+  1910: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1914.geojson",
+  1942: "https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_1938.geojson"
+};
+
+/* ---------- SCENARIO BUTTONS ---------- */
+
+if (!MW_SCENARIO_MENU && typeof mwMakeScenarioMenu === "function") {
+  MW_SCENARIO_MENU = mwMakeScenarioMenu();
+}
+
+if (MW_SCENARIO_MENU) {
+  var medievalButtons = [
+    [1092, "1092 — SELJUK EMPIRE"],
+    [1121, "1121 — BATTLE OF DIDGORI"],
+    [1259, "1259 — MONGOL EMPIRE"],
+    [1683, "1683 — OTTOMAN EMPIRE"]
+  ];
+
+  var firstButton = MW_SCENARIO_MENU.querySelector(
+    'button[data-scenario="1910"]'
+  );
+
+  medievalButtons.forEach(function (item) {
+    var year = item[0];
+
+    if (MW_SCENARIO_MENU.querySelector(
+      'button[data-scenario="' + year + '"]'
+    )) return;
+
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("data-scenario", String(year));
+    btn.textContent = item[1];
+
+    btn.addEventListener("click", function () {
+      mwChooseScenario(year);
+    });
+
+    if (firstButton) {
+      MW_SCENARIO_MENU.insertBefore(btn, firstButton);
+    } else {
+      MW_SCENARIO_MENU.appendChild(btn);
+    }
+  });
+}
+
+/* ---------- MEDIEVAL COUNTRY PRESETS ---------- */
+
+var MW_MEDIEVAL_PRESETS = {
+  default: {
+    army: 250,
+    organization: 1.0,
+    morale: 65,
+    command: 60,
+    treasury: 100,
+    food: 85,
+    trade: 45,
+    agriculture: 55
+  },
+
+  seljuk: {
+    army: 1300,
+    organization: 1.15,
+    morale: 78,
+    command: 76,
+    treasury: 180,
+    food: 130,
+    trade: 78,
+    agriculture: 75
+  },
+
+  georgia: {
+    army: 600,
+    organization: 2.0,
+    morale: 95,
+    command: 95,
+    treasury: 115,
+    food: 90,
+    trade: 65,
+    agriculture: 70
+  },
+
+  mongol: {
+    army: 1000,
+    organization: 1.35,
+    morale: 85,
+    command: 84,
+    treasury: 150,
+    food: 110,
+    trade: 70,
+    agriculture: 60
+  },
+
+  ottoman: {
+    army: 1200,
+    organization: 1.2,
+    morale: 80,
+    command: 78,
+    treasury: 180,
+    food: 130,
+    trade: 75,
+    agriculture: 80
+  }
+};
+
+function mwMedievalPresetFor(c) {
+  var n = norm(c.name);
+
+  if (MW_MEDIEVAL_YEAR === 1121) {
+    if (
+      n === "kingdomofgeorgia" ||
+      n === "georgia"
+    ) return MW_MEDIEVAL_PRESETS.georgia;
+
+    if (
+      n === "seljukempire" ||
+      n === "emirateoftiflis"
+    ) return MW_MEDIEVAL_PRESETS.seljuk;
+  }
+
+  if (n === "seljukempire") {
+    return MW_MEDIEVAL_PRESETS.seljuk;
+  }
+
+  if (
+    n === "greatkhanate" ||
+    n === "ilkhanate" ||
+    n === "chagataikhanate" ||
+    n === "khanateofthegoldenhorde" ||
+    n === "mongolempire"
+  ) {
+    return MW_MEDIEVAL_PRESETS.mongol;
+  }
+
+  if (n === "ottomanempire") {
+    return MW_MEDIEVAL_PRESETS.ottoman;
+  }
+
+  return MW_MEDIEVAL_PRESETS.default;
+}
+
+function mwUpdateMedievalQuality(c) {
+  c.tech = c.organization *
+    (0.55 + c.command / 200 + c.morale / 300);
+
+  c.tech = Math.max(0.5, Math.min(3, c.tech));
+  c.power0 = c.troops0 * c.tech;
+}
+
+/* ---------- REMOVE MODERN STATS ---------- */
+
+var MW_previousApplyStats = applyStats;
+
+applyStats = function (c) {
+  MW_previousApplyStats(c);
+
+  if (!MW_MEDIEVAL_ACTIVE) return;
+
+  var p = mwMedievalPresetFor(c);
+
+  // Medieval scenarios do not use modern population or GDP.
+  c.pop = 0;
+  c.gdp = 0;
+  c.gdppc = 0;
+  c.rank = 0;
+  c.mil = 1;
+
+  // Fixed abstract game values, not calculated from map size.
+  c.troops0 = p.army;
+  c.organization = p.organization;
+  c.morale = p.morale;
+  c.command = p.command;
+
+  c.treasury = p.treasury;
+  c.food = p.food;
+  c.trade = p.trade;
+  c.agriculture = p.agriculture;
+
+  c.msl0 = 0;
+  c.mrange = 0;
+  c.adef = 0;
+  c.missiles = 0;
+
+  mwUpdateMedievalQuality(c);
+
+  c._mwInitial = {
+    treasury: c.treasury,
+    food: c.food,
+    morale: c.morale
+  };
+};
+
+/* ---------- PRESET HISTORICAL SIDES ---------- */
+
+function mwAssignNames(names, side) {
+  var wanted = names.map(norm);
+
+  countries.forEach(function (c, k) {
+    if (wanted.indexOf(norm(c.name)) >= 0) {
+      setSide(k, side);
+    }
+  });
+}
+
+function mwPrepareScenarioSides() {
+  if (!MW_MEDIEVAL_ACTIVE) return;
+
+  if (MW_MEDIEVAL_YEAR === 1092) {
+    mwAssignNames(["Seljuk Empire"], 1);
+  }
+
+  if (MW_MEDIEVAL_YEAR === 1121) {
+    mwAssignNames(
+      ["Kingdom of Georgia", "Georgia"],
+      1
+    );
+
+    mwAssignNames(
+      ["Seljuk Empire", "Emirate of Tiflis"],
+      2
+    );
+  }
+
+  if (MW_MEDIEVAL_YEAR === 1259) {
+    mwAssignNames(
+      [
+        "Great Khanate",
+        "Ilkhanate",
+        "Chagatai Khanate",
+        "Khanate of the Golden Horde",
+        "Mongol Empire"
+      ],
+      1
+    );
+  }
+
+  if (MW_MEDIEVAL_YEAR === 1683) {
+    mwAssignNames(["Ottoman Empire"], 1);
+  }
+
+  updateSideUI();
+}
+
+/* ---------- CONNECT MEDIEVAL MODE TO MAP BUILDER ---------- */
+
+var MW_previousHistoricalBuilder = mwBuildHistoricalWorld;
+
+mwBuildHistoricalWorld = function (data) {
+  MW_previousHistoricalBuilder(data);
+
+  if (MW_MEDIEVAL_ACTIVE) {
+    mwPrepareScenarioSides();
+  }
+};
+
+/* ---------- MEDIEVAL ECONOMY ---------- */
+
+function mwResetMedievalEconomy() {
+  if (!MW_MEDIEVAL_ACTIVE) return;
+
+  countries.forEach(function (c) {
+    if (!c._mwInitial) return;
+
+    c.treasury = c._mwInitial.treasury;
+    c.food = c._mwInitial.food;
+    c.morale = c._mwInitial.morale;
+
+    c.missiles = 0;
+    c.msl0 = 0;
+
+    mwUpdateMedievalQuality(c);
+  });
+}
+
+var MW_previousSimTick = simTick;
+
+simTick = function () {
+  MW_previousSimTick();
+
+  if (!MW_MEDIEVAL_ACTIVE || phase !== "war") return;
+
+  countries.forEach(function (c) {
+    if (!c.alive || c.side === 0) return;
+
+    var army = Math.max(0, c.army || 0);
+
+    // Trade and farming provide income.
+    var income =
+      c.trade * 0.002 +
+      c.agriculture * 0.002;
+
+    // Abstract upkeep.
+    var upkeep = army * 0.00008;
+
+    c.treasury = Math.max(
+      0,
+      c.treasury + income - upkeep
+    );
+
+    c.food = Math.max(
+      0,
+      Math.min(
+        200,
+        c.food + c.agriculture * 0.003 - army * 0.00025
+      )
+    );
+
+    // Morale changes according to food availability.
+    if (c.food < 20) {
+      c.morale = Math.max(10, c.morale - 0.25);
+    } else if (c.food > 65) {
+      c.morale = Math.min(100, c.morale + 0.05);
+    }
+
+    mwUpdateMedievalQuality(c);
+  });
+
+  updateSideUI();
+};
+
+/* ---------- HIDE MODERN NAVAL AND MISSILE SYSTEMS ---------- */
+
+var MW_oldMissileStep = missileStep;
+missileStep = function () {
+  if (MW_MEDIEVAL_ACTIVE) return;
+  MW_oldMissileStep();
+};
+
+var MW_oldNavySpawn = navySpawn;
+navySpawn = function () {
+  if (MW_MEDIEVAL_ACTIVE) return;
+  MW_oldNavySpawn();
+};
+
+var MW_oldNavyDefend = navyDefend;
+navyDefend = function () {
+  if (MW_MEDIEVAL_ACTIVE) return;
+  MW_oldNavyDefend();
+};
+
+var MW_oldNavyStep = navyStep;
+navyStep = function () {
+  if (MW_MEDIEVAL_ACTIVE) return;
+  MW_oldNavyStep();
+};
+
+/* ---------- MEDIEVAL COUNTRY INFORMATION ---------- */
+
+var MW_oldShowTip = showTip;
+
+showTip = function (e, i) {
+  if (!MW_MEDIEVAL_ACTIVE) {
+    MW_oldShowTip(e, i);
+    return;
+  }
+
+  var tip = el("tip");
+
+  if (i < 0) {
+    tip.classList.add("hidden");
+    return;
+  }
+
+  var c = countries[owner[i]];
+
+  var army = phase === "setup"
+    ? c.troops0
+    : Math.round(c.army);
+
+  tip.innerHTML =
+    "<b>" + c.name + "</b>" +
+    "<br>🪙 Treasury: " + Math.round(c.treasury) +
+    "<br>🌾 Food: " + Math.round(c.food) +
+    "<br>Trade: " + Math.round(c.trade) +
+    " · Agriculture: " + Math.round(c.agriculture) +
+    "<br>Morale: " + Math.round(c.morale) +
+    " · Leadership: " + Math.round(c.command) +
+    "<br>Army: " + army + "k";
+
+  tip.classList.remove("hidden");
+
+  var box = el("mapBox").getBoundingClientRect();
+  var left = e.clientX - box.left + 14;
+  var top = e.clientY - box.top + 14;
+
+  if (left > box.width - 260) {
+    left = e.clientX - box.left - 260;
+  }
+
+  tip.style.left = left + "px";
+  tip.style.top = top + "px";
+};
+
+/* ---------- MEDIEVAL COUNTRY LIST ---------- */
+
+var MW_oldListHtml = listHtml;
+
+listHtml = function (s) {
+  if (!MW_MEDIEVAL_ACTIVE) {
+    return MW_oldListHtml(s);
+  }
+
+  var arr = countries.filter(function (c) {
+    return c.side === s;
+  });
+
+  arr.sort(function (a, b) {
+    return b.troops0 - a.troops0;
+  });
+
+  var html = "";
+
+  arr.slice(0, 60).forEach(function (c) {
+    var k = countries.indexOf(c);
+    var army = phase !== "setup"
+      ? Math.round(c.army)
+      : c.troops0;
+
+    html +=
+      '<div class="row' + (c.alive ? "" : " dead") + '">' +
+      '<i style="background:' + c.color + '"></i>' +
+      "<span>" + c.name +
+      " · 🪙" + Math.round(c.treasury) +
+      " · 🌾" + Math.round(c.food) +
+      "</span>" +
+      "<b>" + c.cells + "</b>" +
+      "<em>⚔" + army + "</em>" +
+      "</div>";
+  });
+
+  return html || '<div class="empty">— none —</div>';
+};
+
+/* ---------- DISABLE MODERN EDITOR IN MEDIEVAL MODE ---------- */
+
+var MW_oldOpenEditor = openEditor;
+
+openEditor = function (k) {
+  if (MW_MEDIEVAL_ACTIVE) {
+    setMsg(
+      "Medieval scenario: manage treasury, food, trade and morale."
+    );
+    return;
+  }
+
+  MW_oldOpenEditor(k);
+};
+
+/* ---------- SCENARIO SELECTOR ---------- */
+
+mwChooseScenario = function (year) {
+  MW_SELECTED_SCENARIO = year;
+  MW_MEDIEVAL_YEAR = year;
+  MW_HISTORICAL_YEAR = year;
+
+  MW_MEDIEVAL_ACTIVE =
+    year === 1092 ||
+    year === 1121 ||
+    year === 1259 ||
+    year === 1683;
+
+  mwSetScenarioButtonsDisabled(true);
+
+  if (year === 2026) {
+    MW_MEDIEVAL_ACTIVE = false;
+    mwScenarioStatus("Loading modern world map...");
+    mwLoadModernScenario(0);
+    return;
+  }
+
+  if (
+    year === 1910 ||
+    year === 1942 ||
+    MW_MEDIEVAL_ACTIVE
+  ) {
+    mwScenarioStatus("Loading " + year + " historical map...");
+    mwLoadHistoricalScenario(year);
+    return;
+  }
+
+  mwSetScenarioButtonsDisabled(false);
+};
+
+/* ---------- INITIAL STATE ---------- */
+
+if (MW_MEDIEVAL_ACTIVE) {
+  mwResetMedievalEconomy();
+}
