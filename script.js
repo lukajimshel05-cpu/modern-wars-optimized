@@ -291,11 +291,13 @@ var stamp = new Int32Array(N), stampN = 0;
 var vstamp = new Int32Array(N), vstampN = 0;
 var prevArr = new Int32Array(N);
 var queue = new Int32Array(N);
-var sideArr = new Int8Array(512);
-var threat = new Int32Array(512);
-var allyCount = new Int16Array(512);
-var allyMat = new Uint8Array(512 * 512);
-var attMat = new Uint8Array(512 * 512);
+var MW_MAX_COUNTRIES = 1024;
+
+var sideArr = new Int8Array(MW_MAX_COUNTRIES);
+var threat = new Int32Array(MW_MAX_COUNTRIES);
+var allyCount = new Int16Array(MW_MAX_COUNTRIES);
+var allyMat = new Uint8Array(MW_MAX_COUNTRIES * MW_MAX_COUNTRIES);
+var attMat = new Uint8Array(MW_MAX_COUNTRIES * MW_MAX_COUNTRIES);
 var landList = [], countries = [], tg = [], tsrc = [];
 var coastCells = [], coastOf = [];
 
@@ -1062,12 +1064,12 @@ function rebuildTargets() {
           if (oj !== o) {
             var sj = sideArr[oj];
             if (sj === so) {
-              allyMat[o * 512 + oj] = 1;               // მოკავშირე მეზობელი
+             allyMat[o * MW_MAX_COUNTRIES + oj] = 1;             // მოკავშირე მეზობელი
             } else if (sj !== 0) {
               tg[o].push(j);
               tsrc[o].push(i);
               threat[oj]++;
-              attMat[oj * 512 + o] = 1;                 // o თავს ესხმის oj-ს
+              attMat[oj * MW_MAX_COUNTRIES + o] = 1;               // o თავს ესხმის oj-ს
               if (frontList.length < 4000 && (n & 3) === 0) frontList.push(j);
             }
           }
@@ -1081,7 +1083,7 @@ function rebuildTargets() {
     var cntA = 0;
     if (sideArr[k] !== 0 && countries[k].alive) {
       for (var m = 0; m < countries.length; m++) {
-        if (allyMat[k * 512 + m] && countries[m].alive) cntA++;
+        if (allyMat[k * MW_MAX_COUNTRIES + m] && countries[m].alive) cntA++;
       }
     }
     allyCount[k] = cntA;
@@ -1092,7 +1094,7 @@ function rebuildTargets() {
 function coordOf(a, d) {
   var cnt = 0, s = sideArr[a];
   for (var m = 0; m < countries.length; m++) {
-    if (m !== a && attMat[d * 512 + m] && sideArr[m] === s && countries[m].alive) cnt++;
+   if (m !== a && attMat[d * MW_MAX_COUNTRIES + m] && sideArr[m] === s && countries[m].alive) cnt++;
   }
   return cnt;
 }
@@ -2959,7 +2961,7 @@ function mwBuildHistoricalWorld(data) {
   var feats = mwDecodeHistoricalGeoJSON(data);
 
   feats.forEach(function (f) {
-    if (countries.length >= 500) return;
+    if (countries.length >= MW_MAX_COUNTRIES) return;
 
     if (
       f.name === "Antarctica" ||
@@ -3591,7 +3593,8 @@ function mwAssignNames(names, side) {
   });
 }
 
-function mwPrepareScenarioSides() {
+
+ function mwPrepareScenarioSides() {
   if (!MW_MEDIEVAL_ACTIVE) return;
 
   if (MW_MEDIEVAL_YEAR === 1092) {
@@ -3599,28 +3602,18 @@ function mwPrepareScenarioSides() {
   }
 
   if (MW_MEDIEVAL_YEAR === 1121) {
-    mwAssignNames(
-      ["Kingdom of Georgia", "Georgia"],
-      1
-    );
-
-    mwAssignNames(
-      ["Seljuk Empire", "Emirate of Tiflis"],
-      2
-    );
+    mwAssignNames(["Kingdom of Georgia", "Georgia"], 1);
+    mwAssignNames(["Seljuk Empire", "Emirate of Tiflis"], 2);
   }
 
   if (MW_MEDIEVAL_YEAR === 1259) {
-    mwAssignNames(
-      [
-        "Great Khanate",
-        "Ilkhanate",
-        "Chagatai Khanate",
-        "Khanate of the Golden Horde",
-        "Mongol Empire"
-      ],
-      1
-    );
+    mwAssignNames([
+      "Great Khanate",
+      "Ilkhanate",
+      "Chagatai Khanate",
+      "Khanate of the Golden Horde",
+      "Mongol Empire"
+    ], 1);
   }
 
   if (MW_MEDIEVAL_YEAR === 1683) {
@@ -3629,7 +3622,6 @@ function mwPrepareScenarioSides() {
 
   updateSideUI();
 }
-
 /* ---------- CONNECT MEDIEVAL MODE TO MAP BUILDER ---------- */
 
 var MW_previousHistoricalBuilder = mwBuildHistoricalWorld;
@@ -3875,3 +3867,342 @@ mwChooseScenario = function (year) {
 if (MW_MEDIEVAL_ACTIVE) {
   mwResetMedievalEconomy();
 }
+/* =====================================================
+   1683 OTTOMAN MAP FIX
+   ===================================================== */
+
+var MW_OTTOMAN_ZONES_URL =
+  "https://raw.githubusercontent.com/padisahlaratlasi/padisahlar-atlasi-data/main/zones.geojson";
+
+var MW_OTTOMAN_CHANGES_URL =
+  "https://raw.githubusercontent.com/padisahlaratlasi/padisahlar-atlasi-data/main/territorial_changes.csv";
+
+
+function mwParseCSV(text) {
+  var rows = [];
+  var row = [];
+  var field = "";
+  var quoted = false;
+
+  for (var i = 0; i < text.length; i++) {
+    var ch = text.charAt(i);
+
+    if (ch === '"' && quoted && text.charAt(i + 1) === '"') {
+      field += '"';
+      i++;
+    } else if (ch === '"') {
+      quoted = !quoted;
+    } else if (ch === "," && !quoted) {
+      row.push(field);
+      field = "";
+    } else if ((ch === "\n" || ch === "\r") && !quoted) {
+      if (ch === "\r" && text.charAt(i + 1) === "\n") i++;
+
+      row.push(field);
+
+      if (row.some(function (v) { return v !== ""; })) {
+        rows.push(row);
+      }
+
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field.length || row.length) {
+    row.push(field);
+    if (row.some(function (v) { return v !== ""; })) rows.push(row);
+  }
+
+  return rows;
+}
+
+
+function mwBuildOttoman1683Data(baseMap, zonesData, changesText) {
+  if (!baseMap || !Array.isArray(baseMap.features)) {
+    throw new Error("Invalid 1700 background map.");
+  }
+
+  if (!zonesData || !Array.isArray(zonesData.features)) {
+    throw new Error("Invalid Ottoman regions data.");
+  }
+
+  var rows = mwParseCSV(changesText);
+
+  if (rows.length < 2) {
+    throw new Error("Ottoman territory history is empty.");
+  }
+
+  var headers = rows[0].map(function (v) {
+    return String(v).trim();
+  });
+
+  var colYear = headers.indexOf("year");
+  var colChange = headers.indexOf("change");
+  var colZone = headers.indexOf("zone_id");
+
+  if (colYear < 0 || colChange < 0 || colZone < 0) {
+    throw new Error("Historical CSV columns are missing.");
+  }
+
+  // Determine which regions belonged to the empire in 1683.
+  var latest = Object.create(null);
+
+  for (var r = 1; r < rows.length; r++) {
+    var record = rows[r];
+
+    var year = parseInt(record[colYear], 10);
+    var zoneId = String(record[colZone] || "").trim();
+    var change = String(record[colChange] || "").trim().toLowerCase();
+
+    if (!zoneId || !isFinite(year) || year > 1683) continue;
+    if (change !== "gain" && change !== "loss") continue;
+
+    if (!latest[zoneId] || year >= latest[zoneId].year) {
+      latest[zoneId] = {
+        year: year,
+        change: change
+      };
+    }
+  }
+
+  var ottomanPolygons = [];
+  var selectedZoneCount = 0;
+
+  zonesData.features.forEach(function (feature) {
+    if (!feature || !feature.geometry) return;
+
+    var props = feature.properties || {};
+    var id = String(props.id || props.zone_id || "").trim();
+    var state = latest[id];
+
+    if (!id || !state || state.change !== "gain") return;
+
+    var geom = feature.geometry;
+
+    if (geom.type === "MultiPolygon") {
+      (geom.coordinates || []).forEach(function (polygon) {
+        if (polygon && polygon.length) {
+          ottomanPolygons.push(polygon);
+        }
+      });
+
+      selectedZoneCount++;
+
+    } else if (geom.type === "Polygon") {
+      if (geom.coordinates && geom.coordinates.length) {
+        ottomanPolygons.push(geom.coordinates);
+        selectedZoneCount++;
+      }
+    }
+  });
+
+  if (!ottomanPolygons.length) {
+    throw new Error("No Ottoman regions found for 1683.");
+  }
+
+  // Remove the incomplete Ottoman shape from the old background map.
+  var otherFeatures = baseMap.features.filter(function (feature) {
+    var p = feature && feature.properties ? feature.properties : {};
+
+    var name =
+      p.NAME ||
+      p.name ||
+      p.ADMIN ||
+      p.NAME_EN ||
+      p.SOVEREIGNT ||
+      "";
+
+    return norm(String(name)).indexOf("ottoman") === -1;
+  });
+
+  // Place the reconstructed Ottoman territory first,
+  // so it has priority where map layers overlap.
+  otherFeatures.unshift({
+    type: "Feature",
+
+    properties: {
+      NAME: "Ottoman Empire",
+      NAME_EN: "Ottoman Empire",
+      SOURCE: "Atlas of the Sultans — 1683"
+    },
+
+    geometry: {
+      type: "MultiPolygon",
+      coordinates: ottomanPolygons
+    }
+  });
+
+  return {
+    type: "FeatureCollection",
+    features: otherFeatures,
+    mwOttomanZoneCount: selectedZoneCount
+  };
+}
+
+
+// Keep every other historical year using its previous loader.
+var MW_previousHistoricalLoaderBeforeOttomanFix =
+  mwLoadHistoricalScenario;
+
+
+// Replace only the 1683 loading path.
+mwLoadHistoricalScenario = function (year) {
+
+  if (year !== 1683) {
+    MW_previousHistoricalLoaderBeforeOttomanFix(year);
+    return;
+  }
+
+  MW_HISTORICAL_YEAR = 1683;
+
+  mwSetScenarioButtonsDisabled(true);
+
+  mwScenarioStatus(
+    "Loading reconstructed Ottoman Empire map for 1683..."
+  );
+
+  var baseUrl = MW_HISTORICAL_MAPS[1683];
+
+  Promise.all([
+
+    fetch(baseUrl).then(function (response) {
+      if (!response.ok) {
+        throw new Error("Could not load background map.");
+      }
+      return response.json();
+    }),
+
+    fetch(MW_OTTOMAN_ZONES_URL).then(function (response) {
+  if (!response.ok) {
+    throw new Error("Could not load Ottoman regions.");
+  }
+  return response.json();
+}),
+    fetch(MW_OTTOMAN_CHANGES_URL).then(function (response) {
+      if (!response.ok) {
+       throw new Error("Could not load Ottoman history.");
+      }
+      return response.text();
+    })
+
+  ]).then(function (parts) {
+
+    var combined = mwBuildOttoman1683Data(
+      parts[0],
+      parts[1],
+      parts[2]
+    );
+
+    setTimeout(function () {
+
+      try {
+        mwBuildHistoricalWorld(combined);
+
+        MW_SELECTED_SCENARIO = 1683;
+
+        drawBase();
+        dirty = false;
+        paintLobbyMap();
+
+        mwScenarioStatus(
+          "1683 map loaded · " +
+          combined.mwOttomanZoneCount +
+          " Ottoman regions assembled."
+        );
+
+        mwEnterSelectedScenario();
+
+        addLog(
+          "1683 map data: Atlas of the Sultans (CC BY 4.0)."
+        );
+
+        updateSideUI();
+
+      } catch (err) {
+        console.error("1683 map build failed:", err);
+
+        mwScenarioStatus(
+          "Could not build the 1683 map: " + err.message
+        );
+
+        mwSetScenarioButtonsDisabled(false);
+      }
+
+    }, 30);
+
+  }).catch(function (err) {
+
+    console.error("1683 map loading failed:", err);
+
+    mwScenarioStatus(
+      "Could not load the 1683 map. Check internet and retry."
+    );
+
+    mwSetScenarioButtonsDisabled(false);
+  });
+};
+/* =====================================================
+   HISTORICAL MAP LAND COVERAGE FIX
+   Fills missing land areas without adding modern borders.
+   ===================================================== */
+
+var MW_PHYSICAL_LAND_CELLS = [];
+
+// Save the complete modern land shape when the modern map loads.
+var MW_buildWorldBeforeLandMask = buildWorld;
+
+buildWorld = function (topo) {
+  MW_buildWorldBeforeLandMask(topo);
+
+  MW_PHYSICAL_LAND_CELLS = [];
+
+  for (var i = 0; i < N; i++) {
+    if (land[i]) {
+      MW_PHYSICAL_LAND_CELLS.push(i);
+    }
+  }
+};
+
+// Draw missing physical land underneath the historical map.
+var MW_drawBaseBeforeLandMask = drawBase;
+
+drawBase = function () {
+  MW_drawBaseBeforeLandMask();
+
+  if (!MW_PHYSICAL_LAND_CELLS.length) return;
+
+  var g = bctx;
+
+  g.setTransform(SS, 0, 0, SS, 0, 0);
+  g.fillStyle = "#68705b";
+
+  for (var n = 0; n < MW_PHYSICAL_LAND_CELLS.length; n++) {
+    var i = MW_PHYSICAL_LAND_CELLS[n];
+
+    // Do not cover any historical country.
+    if (land[i]) continue;
+
+    var r = (i / COLS) | 0;
+    var c = i - r * COLS;
+
+    g.fillRect(
+      c * CELL,
+      r * CELL,
+      CELL,
+      CELL
+    );
+  }
+
+  // Redraw historical borders on top.
+  var bp = new Path2D();
+  var cp = new Path2D();
+
+  for (var j = 0; j < landList.length; j++) {
+    edgeSegs(landList[j], bp, cp);
+  }
+
+  strokePaths(g, bp, cp);
+};
