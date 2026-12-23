@@ -4209,4 +4209,179 @@ drawBase = function () {
   }
 
   strokePaths(g, bp, cp);
+};/* =====================================================
+   EXACT SOLDIER COUNT DISPLAY + DIDGORI ARMY FIX
+   Internal simulation stays in thousands.
+   Every visible army number shows actual soldiers.
+   ===================================================== */
+
+// 1 internal unit = 1,000 soldiers
+function mwExactArmyNumber(value) {
+  var soldiers = Math.max(0, Math.round((Number(value) || 0) * 1000));
+  return soldiers.toLocaleString("en-US");
+}
+
+/* ---------- DIDGORI: 1121 ARMY NUMBERS ---------- */
+
+var MW_exactPrepareSidesOriginal = mwPrepareScenarioSides;
+
+mwPrepareScenarioSides = function () {
+  MW_exactPrepareSidesOriginal();
+
+  if (MW_MEDIEVAL_YEAR !== 1121) return;
+
+  var georgia = null;
+  var seljuk = null;
+  var tiflis = null;
+
+  countries.forEach(function (c) {
+    var n = norm(c.name);
+
+    if (n === "georgia" || n === "kingdomofgeorgia") {
+      georgia = c;
+    }
+
+    if (n === "seljukempire") {
+      seljuk = c;
+    }
+
+    if (n === "emirateoftiflis") {
+      tiflis = c;
+    }
+  });
+
+  function setHistoricalArmy(c, amount) {
+    if (!c) return;
+
+    c.troops0 = amount;
+    c.power0 = c.troops0 * c.tech;
+    c.def = snapDef(c);
+  }
+
+  // Georgia: 60,000
+  setHistoricalArmy(georgia, 60);
+
+  // Seljuk coalition: total 350,000.
+  // If Tiflis is a separate map region, divide the total:
+  // Seljuk Empire: 320,000
+  // Emirate of Tiflis: 30,000
+  if (seljuk && tiflis) {
+    setHistoricalArmy(seljuk, 320);
+    setHistoricalArmy(tiflis, 30);
+  } else if (seljuk) {
+    setHistoricalArmy(seljuk, 350);
+  } else if (tiflis) {
+    setHistoricalArmy(tiflis, 350);
+  }
+
+  updateSideUI();
 };
+
+/* ---------- COUNTRY TOOLTIP ---------- */
+
+var MW_exactShowTipOriginal = showTip;
+
+showTip = function (e, i) {
+  MW_exactShowTipOriginal(e, i);
+
+  if (i < 0) return;
+
+  var tip = rawEl("tip");
+  if (!tip) return;
+
+  tip.innerHTML = tip.innerHTML.replace(
+    /Army:\s*([\d,]+(?:\.\d+)?)k\b/g,
+    function (match, value) {
+      return "Army: " + mwExactArmyNumber(
+        Number(value.replace(/,/g, ""))
+      );
+    }
+  );
+};
+
+/* ---------- COUNTRY LIST ---------- */
+
+var MW_exactListHtmlOriginal = listHtml;
+
+listHtml = function (s) {
+  var html = MW_exactListHtmlOriginal(s);
+
+  return html.replace(
+    /(<em>⚔)(-?\d+(?:\.\d+)?)(<\/em>)/g,
+    function (match, before, value, after) {
+      return before + mwExactArmyNumber(value) + after;
+    }
+  );
+};
+
+/* ---------- EVENT LOG NUMBERS ---------- */
+
+var MW_exactAddLogOriginal = addLog;
+
+addLog = function (message) {
+  if (typeof message === "string") {
+    message = message.replace(
+      /([−-]?)(\d+(?:\.\d+)?)k\b/g,
+      function (match, sign, value) {
+        return sign + mwExactArmyNumber(value);
+      }
+    );
+  }
+
+  MW_exactAddLogOriginal(message);
+};
+
+/* ---------- COUNTRY EDITOR ---------- */
+
+// Show the full soldier count in the editor.
+var MW_exactOpenEditorOriginal = openEditor;
+
+openEditor = function (k) {
+  MW_exactOpenEditorOriginal(k);
+
+  if (!MW_MEDIEVAL_ACTIVE && edK >= 0) {
+    var input = rawEl("edArmy");
+
+    if (input) {
+      input.value = String(
+        Math.round(countries[edK].troops0 * 1000)
+      );
+    }
+  }
+};
+
+// Keep the editor's automatically calculated number consistent.
+var MW_exactAutoEditorOriginal = autoEditor;
+
+autoEditor = function () {
+  MW_exactAutoEditorOriginal();
+
+  if (!MW_MEDIEVAL_ACTIVE && edK >= 0) {
+    var input = rawEl("edArmy");
+
+    if (input) {
+      input.value = String(
+        Math.round(countries[edK].troops0 * 1000)
+      );
+    }
+  }
+};
+
+// Convert the displayed full number back to internal thousands
+// before the original Apply button handler runs.
+var MW_exactApplyButton = rawEl("edApply");
+
+if (MW_exactApplyButton) {
+  MW_exactApplyButton.addEventListener("click", function () {
+    if (MW_MEDIEVAL_ACTIVE || edK < 0) return;
+
+    var input = rawEl("edArmy");
+    if (!input) return;
+
+    var value = parseFloat(input.value);
+
+    if (isFinite(value)) {
+      input.value = String(value / 1000);
+    }
+  }, true);
+}
