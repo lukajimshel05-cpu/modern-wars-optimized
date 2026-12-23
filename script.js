@@ -291,13 +291,11 @@ var stamp = new Int32Array(N), stampN = 0;
 var vstamp = new Int32Array(N), vstampN = 0;
 var prevArr = new Int32Array(N);
 var queue = new Int32Array(N);
-var MW_MAX_COUNTRIES = 1024;
-
-var sideArr = new Int8Array(MW_MAX_COUNTRIES);
-var threat = new Int32Array(MW_MAX_COUNTRIES);
-var allyCount = new Int16Array(MW_MAX_COUNTRIES);
-var allyMat = new Uint8Array(MW_MAX_COUNTRIES * MW_MAX_COUNTRIES);
-var attMat = new Uint8Array(MW_MAX_COUNTRIES * MW_MAX_COUNTRIES);
+var sideArr = new Int8Array(512);
+var threat = new Int32Array(512);
+var allyCount = new Int16Array(512);
+var allyMat = new Uint8Array(512 * 512);
+var attMat = new Uint8Array(512 * 512);
 var landList = [], countries = [], tg = [], tsrc = [];
 var coastCells = [], coastOf = [];
 
@@ -1064,12 +1062,12 @@ function rebuildTargets() {
           if (oj !== o) {
             var sj = sideArr[oj];
             if (sj === so) {
-             allyMat[o * MW_MAX_COUNTRIES + oj] = 1;             // მოკავშირე მეზობელი
+              allyMat[o * 512 + oj] = 1;               // მოკავშირე მეზობელი
             } else if (sj !== 0) {
               tg[o].push(j);
               tsrc[o].push(i);
               threat[oj]++;
-              attMat[oj * MW_MAX_COUNTRIES + o] = 1;               // o თავს ესხმის oj-ს
+              attMat[oj * 512 + o] = 1;                 // o თავს ესხმის oj-ს
               if (frontList.length < 4000 && (n & 3) === 0) frontList.push(j);
             }
           }
@@ -1083,7 +1081,7 @@ function rebuildTargets() {
     var cntA = 0;
     if (sideArr[k] !== 0 && countries[k].alive) {
       for (var m = 0; m < countries.length; m++) {
-        if (allyMat[k * MW_MAX_COUNTRIES + m] && countries[m].alive) cntA++;
+        if (allyMat[k * 512 + m] && countries[m].alive) cntA++;
       }
     }
     allyCount[k] = cntA;
@@ -1094,7 +1092,7 @@ function rebuildTargets() {
 function coordOf(a, d) {
   var cnt = 0, s = sideArr[a];
   for (var m = 0; m < countries.length; m++) {
-   if (m !== a && attMat[d * MW_MAX_COUNTRIES + m] && sideArr[m] === s && countries[m].alive) cnt++;
+    if (m !== a && attMat[d * 512 + m] && sideArr[m] === s && countries[m].alive) cnt++;
   }
   return cnt;
 }
@@ -2787,19 +2785,25 @@ function mwMakeScenarioMenu() {
 
   var style = document.createElement("style");
   style.id = "mwScenarioStyles";
-  style.textContent =
-    "#mwScenarioMenu{display:none;box-sizing:border-box;width:min(420px,92vw);padding:22px;" +
-    "border:1px solid rgba(130,180,230,.28);border-radius:16px;background:rgba(9,22,39,.97);" +
-    "color:#fff;text-align:center;flex-direction:column;gap:12px;box-shadow:0 18px 48px rgba(0,0,0,.4)}" +
-    "#mwScenarioMenu .mw-sc-title{font-size:21px;font-weight:900;letter-spacing:2px;margin-bottom:4px}" +
-    "#mwScenarioMenu .mw-sc-sub{font-size:11px;letter-spacing:1px;color:#9db7d4;margin-bottom:8px}" +
-    "#mwScenarioMenu button{width:100%;padding:13px 16px;border:1px solid rgba(120,170,220,.32);" +
-    "border-radius:10px;background:linear-gradient(135deg,#1b3c60,#16304d);color:#fff;" +
-    "font-weight:800;letter-spacing:1.5px;cursor:pointer;transition:filter .15s,transform .15s}" +
-    "#mwScenarioMenu button:hover{filter:brightness(1.2);transform:translateY(-1px)}" +
-    "#mwScenarioMenu button:disabled{opacity:.55;cursor:wait;transform:none}" +
-    "#mwScenarioMenu .mw-sc-back{background:linear-gradient(135deg,#354253,#202b39)}" +
-    "#mwScenarioStatus{min-height:18px;font-size:12px;color:#ffd45c}";
+ style.textContent =
+  "#mwScenarioMenu{display:none;box-sizing:border-box;width:min(440px,92vw);padding:24px;" +
+  "border:1px solid rgba(70,230,140,.42);border-radius:18px;" +
+  "background:linear-gradient(145deg,rgba(8,48,35,.98),rgba(5,25,24,.98));" +
+  "color:#f2fff7;text-align:center;flex-direction:column;gap:13px;" +
+  "box-shadow:0 18px 55px rgba(0,0,0,.48),0 0 30px rgba(40,210,120,.16)}" +
+  "#mwScenarioMenu .mw-sc-title{font-size:23px;font-weight:900;letter-spacing:3px;" +
+  "color:#55f29a;text-shadow:0 0 16px rgba(55,240,140,.25);margin-bottom:4px}" +
+  "#mwScenarioMenu .mw-sc-sub{font-size:11px;letter-spacing:2px;color:#a4d9bc;margin-bottom:10px}" +
+  "#mwScenarioMenu button{width:100%;padding:14px 16px;border:1px solid rgba(100,255,160,.28);" +
+  "border-radius:11px;background:linear-gradient(135deg,#20bd70,#087b4c);color:#fff;" +
+  "font-weight:900;letter-spacing:1.5px;cursor:pointer;" +
+  "box-shadow:0 5px 16px rgba(0,180,90,.16);transition:all .18s}" +
+  "#mwScenarioMenu button:hover{filter:brightness(1.2);transform:translateY(-2px);" +
+  "box-shadow:0 8px 22px rgba(0,220,110,.28)}" +
+  "#mwScenarioMenu button:disabled{opacity:.55;cursor:wait;transform:none}" +
+  "#mwScenarioMenu .mw-sc-back{background:linear-gradient(135deg,#263e35,#172b27);" +
+  "border-color:rgba(150,210,170,.2);color:#c9e8d5;box-shadow:none}" +
+  "#mwScenarioStatus{min-height:18px;font-size:12px;color:#a4f5be;font-weight:700}";
 
   document.head.appendChild(style);
 
@@ -2961,7 +2965,7 @@ function mwBuildHistoricalWorld(data) {
   var feats = mwDecodeHistoricalGeoJSON(data);
 
   feats.forEach(function (f) {
-    if (countries.length >= MW_MAX_COUNTRIES) return;
+    if (countries.length >= 500) return;
 
     if (
       f.name === "Antarctica" ||
