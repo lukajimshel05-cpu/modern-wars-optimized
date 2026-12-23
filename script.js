@@ -4385,3 +4385,745 @@ if (MW_exactApplyButton) {
     }
   }, true);
 }
+/* =====================================================
+   LIVE ARMY NUMBERS NEAR FRONTLINES — ALL SCENARIOS
+   ===================================================== */
+
+function mwFormatSoldiers(value) {
+  var soldiers = Math.max(0, Math.round((Number(value) || 0) * 1000));
+  return String(soldiers).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+var MW_renderBeforeFrontArmyNumbers = render;
+
+render = function () {
+  MW_renderBeforeFrontArmyNumbers();
+
+  if (phase === "setup" || !countries.length) return;
+
+  var rect = cv.getBoundingClientRect();
+  if (!rect.width) return;
+
+  var scale = cv.width / rect.width;
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold " + Math.round(10 * scale) + "px Arial";
+
+  for (var k = 0; k < countries.length; k++) {
+    var c = countries[k];
+
+    if (!c.alive || c.side < 1 || c.side > NSIDES) continue;
+    if (c.cells < 4 * KK) continue;
+
+    // ქვეყნის ცენტრი
+    var centerC = c.sx / Math.max(1, c.cells);
+    var centerR = c.sy / Math.max(1, c.cells);
+
+    // მოძებნე ამ ქვეყნის ფრონტის ხაზთან ყველაზე ახლო უჯრა
+    var front = tsrc[k] || [];
+    var bestCell = -1;
+    var bestDist = Infinity;
+
+    for (var n = 0; n < front.length; n++) {
+      var cell = front[n];
+      var r = (cell / COLS) | 0;
+      var col = cell - r * COLS;
+
+      var dx = col - centerC;
+      var dy = r - centerR;
+      var dist = dx * dx + dy * dy;
+
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestCell = cell;
+      }
+    }
+
+    // თუ ფრონტი ჯერ არ არის, გამოიყენე ქვეყნის ცენტრი
+    var labelC = centerC;
+    var labelR = centerR;
+
+    if (bestCell >= 0) {
+      labelR = (bestCell / COLS) | 0;
+      labelC = bestCell - labelR * COLS;
+    }
+
+    var x = (labelC + 0.5) * CELL * view.z + view.x;
+    var y = (labelR + 0.5) * CELL * view.z + view.y;
+
+    if (x < 0 || y < 0 || x > cv.width || y > cv.height) continue;
+
+    var armyText = mwFormatSoldiers(c.army);
+
+    // მუქი ფონი, რომ რიცხვი რუკაზე კარგად გამოჩნდეს
+    var width = ctx.measureText(armyText).width + 10 * scale;
+    var height = 17 * scale;
+
+    ctx.fillStyle = "rgba(0,0,0,0.82)";
+    ctx.fillRect(
+      x - width / 2,
+      y - height / 2,
+      width,
+      height
+    );
+
+    // მხარის ფერის რიცხვი
+    ctx.lineWidth = 2 * scale;
+    ctx.strokeStyle = "#000";
+    ctx.strokeText(armyText, x, y);
+
+    ctx.fillStyle = SIDE_COL[c.side];
+    ctx.fillText(armyText, x, y);
+  }
+
+  ctx.restore();
+};/* =====================================================
+   LONGER AND MORE BALANCED WARS — ALL SCENARIOS
+   ===================================================== */
+
+(function () {
+  if (typeof MW_previousSimTick !== "function") {
+    console.error("Longer wars patch: original simulation not found.");
+    return;
+  }
+
+  var source = MW_previousSimTick.toString();
+
+  var changes = [
+    [
+      "var steps = Math.min(6 * KK, KK * (1 + Math.floor(A.army / 600))) + (A.surge > 0 ? 2 * KK : 0);",
+      "var steps = Math.min(3 * KK, KK * (1 + Math.floor(A.army / 1200))) + (A.surge > 0 ? KK : 0);"
+    ],
+    [
+      "var lossA = Math.max(0.2 / KK, 0.0045 * D.army * D.tech / KK);",
+      "var lossA = Math.max(0.12 / KK, 0.0030 * D.army * D.tech / KK);"
+    ],
+    [
+      "var lossD = Math.max(0.2 / KK, 0.003 * A.army * A.tech / dB / KK);",
+      "var lossD = Math.max(0.12 / KK, 0.0018 * A.army * A.tech / dB / KK);"
+    ],
+    [
+      "var ratio = (A.army * A.tech * coordB) / (D.army * D.tech * 1.25 * dB + 1);",
+      "var ratio = (A.army * A.tech * coordB) / (D.army * D.tech * 1.4 * dB + 1);"
+    ],
+    [
+      "if (Math.random() < ratio / (ratio + 1)) conquerSim(ak, t);",
+      "if (Math.random() < (ratio / (ratio + 1)) * 0.75) conquerSim(ak, t);"
+    ],
+    [
+      "var regen = c.troops0 * 0.004 + c.gdp * 0.0004 + 0.1;",
+      "var regen = c.troops0 * 0.0025 + c.gdp * 0.00025 + 0.06;"
+    ]
+  ];
+
+  // Check every original formula before changing anything.
+  for (var i = 0; i < changes.length; i++) {
+    var oldText = changes[i][0];
+
+    if (source.indexOf(oldText) === -1) {
+      console.error("Longer wars patch: formula not found:", oldText);
+      return;
+    }
+
+    source = source.replace(oldText, changes[i][1]);
+  }
+
+  try {
+    var updatedSimulation =
+      new Function("return (" + source + ");")();
+
+    if (typeof updatedSimulation !== "function") {
+      throw new Error("Could not rebuild the simulation.");
+    }
+
+    MW_previousSimTick = updatedSimulation;
+
+    // Original: 300ms per tick
+    // New: 550ms per tick
+    TICK_MS = 550;
+
+    window.MW_LONGER_WARS_ENABLED = true;
+
+    console.log("Longer wars enabled for all scenarios.");
+
+  } catch (error) {
+    console.error("Longer wars patch failed:", error);
+
+    var message = rawEl("lobbyMsg");
+    if (message) {
+      message.textContent =
+        "Could not activate longer wars: " + error.message;
+    }
+  }
+})();
+/* =====================================================
+   EXTRA LONG WARS — STRONGER BALANCE PATCH
+   Works with all scenarios.
+   ===================================================== */
+
+(function () {
+  function rebuildFunction(fn, changes, label) {
+    var source = fn.toString();
+
+    for (var i = 0; i < changes.length; i++) {
+      if (source.indexOf(changes[i][0]) === -1) {
+        throw new Error(label + ": formula not found: " + i);
+      }
+
+      source = source.replace(changes[i][0], changes[i][1]);
+    }
+
+    return new Function("return (" + source + ");")();
+  }
+
+  try {
+    /* ---------- LAND BATTLES ---------- */
+
+    MW_previousSimTick = rebuildFunction(
+      MW_previousSimTick,
+      [
+        [
+          "var steps = Math.min(3 * KK, KK * (1 + Math.floor(A.army / 1200))) + (A.surge > 0 ? KK : 0);",
+          "var steps = Math.max(1, Math.min(4, Math.floor(KK * (0.5 + A.army / 5000))) + (A.surge > 0 ? 1 : 0));"
+        ],
+        [
+          "var lossA = Math.max(0.12 / KK, 0.0030 * D.army * D.tech / KK);",
+          "var lossA = Math.max(0.01 / KK, 0.0012 * D.army * D.tech / KK);"
+        ],
+        [
+          "var lossD = Math.max(0.12 / KK, 0.0018 * A.army * A.tech / dB / KK);",
+          "var lossD = Math.max(0.01 / KK, 0.00075 * A.army * A.tech / dB / KK);"
+        ],
+        [
+          "D.army * D.tech * 1.4 * dB",
+          "D.army * D.tech * 1.55 * dB"
+        ],
+        [
+          "(ratio / (ratio + 1)) * 0.75",
+          "(ratio / (ratio + 1)) * 0.30"
+        ],
+        [
+          "var regen = c.troops0 * 0.0025 + c.gdp * 0.00025 + 0.06;",
+          "var regen = c.troops0 * 0.003 + c.gdp * 0.00025 + 0.08;"
+        ]
+      ],
+      "Land battle"
+    );
+
+    /* ---------- MISSILE DAMAGE ---------- */
+
+    fireSalvo = rebuildFunction(
+      fireSalvo,
+      [
+        [
+          "dmg = hitsN * (2 + 0.004 * D.army) * (0.8 + 0.4 * Math.min(1.5, A.tech));",
+          "dmg = hitsN * (2 + 0.004 * D.army) * (0.8 + 0.4 * Math.min(1.5, A.tech)) * 0.35;"
+        ]
+      ],
+      "Missile damage"
+    );
+
+    /* ---------- NAVAL LANDING LOSSES ---------- */
+
+    landing = rebuildFunction(
+      landing,
+      [
+        [
+          "var lossA = Math.max(0.3 / KK, 0.0045 * D.army * D.tech / KK);",
+          "var lossA = Math.max(0.05 / KK, 0.0012 * D.army * D.tech / KK);"
+        ],
+        [
+          "var lossD = Math.max(0.3 / KK, 0.003 * troops * A.tech / dB / KK);",
+          "var lossD = Math.max(0.05 / KK, 0.0008 * troops * A.tech / dB / KK);"
+        ]
+      ],
+      "Naval landing"
+    );
+
+    /* ---------- REAL-TIME WAR SPEED ---------- */
+
+    TICK_MS = 900;
+
+    window.MW_LONGER_WARS_ENABLED = true;
+
+    console.log("Extra long wars enabled successfully.");
+
+    if (typeof setMsg === "function") {
+      setMsg("Longer and more balanced wars enabled.");
+    }
+
+  } catch (error) {
+    console.error("Longer wars patch error:", error);
+
+    var message = rawEl("lobbyMsg");
+    if (message) {
+      message.textContent = "War balance error: " + error.message;
+    }
+  }
+})();
+/* =====================================================
+   ACTIVE ARMY + RESERVE ARMY SYSTEM
+   ALL SCENARIOS
+   Internal values are measured in thousands.
+   ===================================================== */
+
+function mwFormatSoldiers(value) {
+  var soldiers = Math.max(0, Math.round((Number(value) || 0) * 1000));
+  return soldiers.toLocaleString("en-US");
+}
+
+/* ---------- COUNTRY RESERVE SIZE ---------- */
+
+function mwReserveRatio(c) {
+  // Medieval countries have smaller reserve pools.
+  if (typeof MW_MEDIEVAL_ACTIVE !== "undefined" && MW_MEDIEVAL_ACTIVE) {
+    return 0.85;
+  }
+
+  var population = Math.max(0.1, Number(c.pop) || 1);
+  var military = Math.max(1, Number(c.mil) || 1);
+
+  var populationBonus = Math.min(
+    0.5,
+    Math.log10(population + 1) * 0.16
+  );
+
+  var militaryBonus =
+    military >= 2 ? 0.20 :
+    military >= 1.4 ? 0.12 : 0;
+
+  return Math.max(
+    1,
+    Math.min(1.8, 1 + populationBonus + militaryBonus)
+  );
+}
+
+function mwInitializeCountryReserve(c) {
+  if (!c) return;
+
+  var active = Math.max(0, Number(c.troops0) || 0);
+
+  c.reserve0 = Math.round(active * mwReserveRatio(c));
+  c.reserve = c.reserve0;
+  c.reserveMobilized = 0;
+  c._mwLastReserveLog = -999;
+}
+
+function mwInitializeAllReserves() {
+  countries.forEach(function (c) {
+    mwInitializeCountryReserve(c);
+  });
+}
+
+/* ---------- CONNECT TO ALL MAP BUILDERS ---------- */
+
+// Modern map
+var MW_buildWorldBeforeReserve = buildWorld;
+
+buildWorld = function (topo) {
+  var result = MW_buildWorldBeforeReserve(topo);
+
+  mwInitializeAllReserves();
+
+  return result;
+};
+
+// Historical maps
+if (typeof mwBuildHistoricalWorld === "function") {
+  var MW_historicalBuilderBeforeReserve = mwBuildHistoricalWorld;
+
+  mwBuildHistoricalWorld = function (data) {
+    var result = MW_historicalBuilderBeforeReserve(data);
+
+    // Runs after historical army presets are applied.
+    mwInitializeAllReserves();
+
+    return result;
+  };
+}
+
+/* ---------- RESET RESERVES WHEN STARTING A WAR ---------- */
+
+var MW_startWarBeforeReserve = startWar;
+
+startWar = function () {
+  mwInitializeAllReserves();
+
+  MW_startWarBeforeReserve();
+};
+
+/* ---------- RESET RESERVES WHEN RESTARTING ---------- */
+
+var MW_resetBeforeReserve = resetToSetup;
+
+resetToSetup = function () {
+  MW_resetBeforeReserve();
+
+  countries.forEach(function (c) {
+    c.reserve = c.reserve0 || 0;
+    c.reserveMobilized = 0;
+    c._mwLastReserveLog = -999;
+  });
+
+  updateSideUI();
+};
+
+/* ---------- AUTOMATIC MOBILIZATION ---------- */
+
+function mwMobilizeReserves() {
+  if (phase !== "war") return;
+
+  var mobilizedAny = false;
+
+  countries.forEach(function (c) {
+    if (!c.alive || c.side === 0) return;
+
+    if (!isFinite(c.reserve)) {
+      mwInitializeCountryReserve(c);
+    }
+
+    if (c.reserve <= 0 || c.troops0 <= 0) return;
+
+    var originalArmy = Math.max(0, c.troops0);
+    var currentArmy = Math.max(0, c.army);
+
+    // Mobilization starts when active army falls below 97%.
+    var activationLevel = originalArmy * 0.97;
+
+    if (currentArmy >= activationLevel) return;
+
+    // Reserve can reinforce active army up to 105% of its
+    // original starting strength.
+    var targetArmy = originalArmy * 1.05;
+
+    var missing = Math.max(0, targetArmy - currentArmy);
+    var capacity = Math.max(0, armyCap(c) - currentArmy);
+
+    // Mobilization rate: 0.35% of original army per tick.
+    var rate = Math.max(0.02, originalArmy * 0.0035);
+
+    // Temporary disruption slows reinforcement.
+    if (c.disrupt > 0) {
+      rate *= 0.7;
+    }
+
+    // Medieval supply conditions affect mobilization.
+    if (
+      typeof MW_MEDIEVAL_ACTIVE !== "undefined" &&
+      MW_MEDIEVAL_ACTIVE
+    ) {
+      if (c.food < 20) {
+        rate *= 0.4;
+      } else if (c.food < 50) {
+        rate *= 0.7;
+      }
+
+      if (c.treasury < 5) {
+        rate *= 0.8;
+      }
+    }
+
+    var amount = Math.min(
+      c.reserve,
+      missing,
+      capacity,
+      rate
+    );
+
+    if (amount <= 0) return;
+
+    // Move soldiers from reserve into active army.
+    c.army += amount;
+    c.reserve -= amount;
+    c.reserveMobilized += amount;
+
+    mobilizedAny = true;
+
+    // Avoid filling the event log every single tick.
+    if (tickCount - c._mwLastReserveLog >= 80) {
+      addLog(
+        "🪖 " + c.name +
+        " mobilized " + mwFormatSoldiers(amount) +
+        " reserve soldiers · " +
+        mwFormatSoldiers(c.reserve) + " remaining"
+      );
+
+      c._mwLastReserveLog = tickCount;
+    }
+  });
+
+  if (mobilizedAny && tickCount % 3 === 0) {
+    updateSideUI();
+  }
+}
+
+/* ---------- CONNECT RESERVES TO WAR SIMULATION ---------- */
+
+var MW_simTickBeforeReserve = simTick;
+
+simTick = function () {
+  MW_simTickBeforeReserve();
+
+  if (phase === "war") {
+    mwMobilizeReserves();
+  }
+};
+
+/* ---------- COUNTRY TOOLTIP ---------- */
+
+var MW_showTipBeforeReserve = showTip;
+
+showTip = function (e, i) {
+  MW_showTipBeforeReserve(e, i);
+
+  if (i < 0 || !countries.length) return;
+
+  var c = countries[owner[i]];
+  if (!c) return;
+
+  var tip = rawEl("tip");
+  if (!tip) return;
+
+  var active = phase === "setup" ? c.troops0 : c.army;
+  var reserve = phase === "setup" ? c.reserve0 : c.reserve;
+  reserve = Math.max(0, reserve || 0);
+
+  tip.innerHTML = tip.innerHTML.replace(
+    /Army:\s*[^<]*/i,
+    "Active soldiers: " + mwFormatSoldiers(active)
+  );
+
+  tip.innerHTML +=
+    "<br>Reserve soldiers: " + mwFormatSoldiers(reserve) +
+    "<br>Total available: " + mwFormatSoldiers(active + reserve);
+};
+
+/* ---------- COUNTRY LIST WITH ACTIVE + RESERVE ---------- */
+
+var MW_listBeforeReserve = listHtml;
+
+listHtml = function (s) {
+  var arr = countries.filter(function (c) {
+    return c.side === s;
+  });
+
+  if (
+    typeof MW_MEDIEVAL_ACTIVE !== "undefined" &&
+    MW_MEDIEVAL_ACTIVE
+  ) {
+    arr.sort(function (a, b) {
+      return b.troops0 - a.troops0;
+    });
+  } else {
+    arr.sort(function (a, b) {
+      return b.cells - a.cells;
+    });
+  }
+
+  var fleetsBy = {};
+
+  fleets.forEach(function (fl) {
+    fleetsBy[fl.k] = (fleetsBy[fl.k] || 0) + 1;
+  });
+
+  var html = "";
+
+  arr.slice(0, 60).forEach(function (c) {
+    var k = countries.indexOf(c);
+
+    var active = phase === "setup" ? c.troops0 : c.army;
+    var reserve = phase === "setup" ? c.reserve0 : c.reserve;
+
+    var extra = "";
+
+    if (
+      typeof MW_MEDIEVAL_ACTIVE !== "undefined" &&
+      MW_MEDIEVAL_ACTIVE
+    ) {
+      extra =
+        " · 🪙" + Math.round(c.treasury || 0) +
+        " · 🌾" + Math.round(c.food || 0);
+    } else {
+      extra =
+        (c.edited ? " ✎" : "") +
+        (fleetsBy[k] ? " ⚓" + fleetsBy[k] : "");
+    }
+
+    html +=
+      '<div class="row' + (c.alive ? "" : " dead") + '">' +
+      '<i style="background:' + c.color + '"></i>' +
+      "<span>" + c.name + extra + "</span>" +
+      "<b>" + c.cells + "</b>" +
+      '<em>⚔ A: ' + mwFormatSoldiers(active) +
+      '<small style="display:block;color:#ffd45c;font-size:9px;">' +
+      'R: ' + mwFormatSoldiers(reserve) +
+      "</small></em></div>";
+  });
+
+  return html || '<div class="empty">— none —</div>';
+};
+
+/* ---------- MAP LABEL POSITIONS ---------- */
+
+var MW_reserveLabelCache = [];
+var MW_reserveLabelCacheTick = -999;
+
+function mwBuildReserveLabelCache() {
+  if (MW_reserveLabelCacheTick === tickCount) return;
+
+  MW_reserveLabelCacheTick = tickCount;
+  MW_reserveLabelCache = [];
+
+  for (var k = 0; k < countries.length; k++) {
+    var c = countries[k];
+
+    if (!c.alive || c.side < 1 || c.side > NSIDES || c.cells <= 0) {
+      MW_reserveLabelCache[k] = null;
+      continue;
+    }
+
+    var centerC = c.sx / Math.max(1, c.cells);
+    var centerR = c.sy / Math.max(1, c.cells);
+
+    var labelC = centerC;
+    var labelR = centerR;
+
+    var front = tsrc[k] || [];
+    var bestDist = Infinity;
+    var foundFront = false;
+
+    // Find the country's closest active frontline position.
+    for (var n = 0; n < front.length; n++) {
+      var cell = front[n];
+
+      var r = (cell / COLS) | 0;
+      var col = cell - r * COLS;
+
+      var dx = col - centerC;
+      var dy = r - centerR;
+      var dist = dx * dx + dy * dy;
+
+      if (dist < bestDist) {
+        bestDist = dist;
+        labelC = col;
+        labelR = r;
+        foundFront = true;
+      }
+    }
+
+    MW_reserveLabelCache[k] = {
+      c: labelC,
+      r: labelR,
+      center: !foundFront
+    };
+  }
+}
+
+/* ---------- DRAW ACTIVE + RESERVE ON MAP ---------- */
+
+var MW_renderBeforeReserveLabels = render;
+
+render = function () {
+  MW_renderBeforeReserveLabels();
+
+  if (phase !== "war" && phase !== "over") return;
+  if (!countries.length) return;
+
+  var rect = cv.getBoundingClientRect();
+  if (!rect.width) return;
+
+  mwBuildReserveLabelCache();
+
+  var scale = cv.width / rect.width;
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold " + Math.max(8, Math.round(9 * scale)) + "px Arial";
+
+  for (var k = 0; k < countries.length; k++) {
+    var c = countries[k];
+    var pos = MW_reserveLabelCache[k];
+
+    if (!pos) continue;
+
+    var x = (pos.c + 0.5) * CELL * view.z + view.x;
+    var y = (pos.r + 0.5) * CELL * view.z + view.y;
+
+    if (pos.center) {
+      y += 13 * scale;
+    }
+
+    if (x < 0 || y < 0 || x > cv.width || y > cv.height) continue;
+
+    var active = phase === "setup" ? c.troops0 : c.army;
+    var reserve = phase === "setup" ? c.reserve0 : c.reserve;
+
+    var activeText = "A: " + mwFormatSoldiers(active);
+    var reserveText = "R: " + mwFormatSoldiers(reserve);
+
+    var width = Math.max(
+      ctx.measureText(activeText).width,
+      ctx.measureText(reserveText).width
+    ) + 12 * scale;
+
+    var height = 23 * scale;
+
+    // Background covers the older single-number label.
+    ctx.fillStyle = "rgba(0,0,0,0.88)";
+    ctx.fillRect(
+      x - width / 2,
+      y - height / 2,
+      width,
+      height
+    );
+
+    ctx.lineWidth = 2 * scale;
+    ctx.strokeStyle = "#000";
+
+    ctx.fillStyle = SIDE_COL[c.side];
+    ctx.strokeText(activeText, x, y - 5 * scale);
+    ctx.fillText(activeText, x, y - 5 * scale);
+
+    ctx.fillStyle = "#ffd45c";
+    ctx.strokeText(reserveText, x, y + 6 * scale);
+    ctx.fillText(reserveText, x, y + 6 * scale);
+  }
+
+  ctx.restore();
+};
+
+/* ---------- INITIALIZE CURRENT MAP ---------- */
+
+mwInitializeAllReserves();
+
+console.log("Active Army + Reserve Army system enabled.");
+/* ==========================================
+   HIDE RESERVE LABEL + FASTER REINFORCEMENT
+   ========================================== */
+
+// რუკაზე დარჩეს მხოლოდ აქტიური ჯარის მაჩვენებელი.
+if (typeof MW_renderBeforeReserveLabels === "function") {
+  render = MW_renderBeforeReserveLabels;
+}
+
+// რეზერვის შევსება ოდნავ უფრო სწრაფად.
+if (typeof mwMobilizeReserves === "function") {
+  var source = mwMobilizeReserves.toString();
+
+  if (source.indexOf("originalArmy * 0.0035") !== -1) {
+    source = source.replace(
+      "originalArmy * 0.0035",
+      "originalArmy * 0.0045"
+    );
+
+    mwMobilizeReserves =
+      new Function("return (" + source + ");")();
+  }
+}
+
+console.log("Reserve hidden on map. Faster reinforcement enabled.");
