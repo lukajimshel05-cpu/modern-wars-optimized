@@ -5127,3 +5127,2380 @@ if (typeof mwMobilizeReserves === "function") {
 }
 
 console.log("Reserve hidden on map. Faster reinforcement enabled.");
+/* =====================================================
+   JOIN ONGOING WAR — NEUTRAL COUNTRIES
+   JOIN SIDE A / B / C / D
+   ALL SCENARIOS
+   ===================================================== */
+
+(function () {
+  var selectedCountry = -1;
+
+  // Popup design
+  var style = document.createElement("style");
+
+  style.textContent =
+    "#mwJoinWarOverlay{" +
+      "position:fixed;inset:0;z-index:99999;" +
+      "display:none;align-items:center;justify-content:center;" +
+      "background:rgba(0,0,0,.72);padding:15px;" +
+    "}" +
+
+    "#mwJoinWarBox{" +
+      "width:min(360px,94vw);padding:22px;" +
+      "background:linear-gradient(145deg,#142638,#091522);" +
+      "border:1px solid rgba(100,180,220,.35);" +
+      "border-radius:16px;color:#fff;" +
+      "box-shadow:0 20px 60px rgba(0,0,0,.6);" +
+      "font-family:Arial,sans-serif;text-align:center;" +
+    "}" +
+
+    "#mwJoinWarTitle{" +
+      "font-size:20px;font-weight:900;" +
+      "letter-spacing:2px;margin-bottom:8px;" +
+      "color:#65caff;" +
+    "}" +
+
+    "#mwJoinWarCountry{" +
+      "font-size:15px;font-weight:800;" +
+      "margin-bottom:5px;color:#fff;" +
+    "}" +
+
+    "#mwJoinWarInfo{" +
+      "font-size:12px;color:#a9bfd0;" +
+      "margin-bottom:17px;" +
+    "}" +
+
+    ".mwJoinSideBtn{" +
+      "width:100%;padding:13px;margin:5px 0;" +
+      "border:1px solid rgba(255,255,255,.16);" +
+      "border-radius:9px;color:white;" +
+      "font-weight:900;letter-spacing:1px;" +
+      "font-size:13px;cursor:pointer;" +
+      "transition:.15s;" +
+    "}" +
+
+    ".mwJoinSideBtn:hover{" +
+      "filter:brightness(1.25);transform:translateY(-2px);" +
+    "}" +
+
+    ".mwJoinCancel{" +
+      "width:100%;padding:10px;margin-top:10px;" +
+      "border:1px solid #455568;border-radius:9px;" +
+      "background:#253548;color:#c7d4e0;" +
+      "font-weight:800;cursor:pointer;" +
+    "}";
+
+  document.head.appendChild(style);
+
+  // Create popup
+  var overlay = document.createElement("div");
+  overlay.id = "mwJoinWarOverlay";
+
+  overlay.innerHTML =
+    '<div id="mwJoinWarBox">' +
+      '<div id="mwJoinWarTitle">JOIN THE WAR</div>' +
+      '<div id="mwJoinWarCountry"></div>' +
+      '<div id="mwJoinWarInfo"></div>' +
+
+      '<button class="mwJoinSideBtn" data-join-side="1" ' +
+        'style="background:#287dcc">JOIN SIDE A</button>' +
+
+      '<button class="mwJoinSideBtn" data-join-side="2" ' +
+        'style="background:#c74444">JOIN SIDE B</button>' +
+
+      '<button class="mwJoinSideBtn" data-join-side="3" ' +
+        'style="background:#279653">JOIN SIDE C</button>' +
+
+      '<button class="mwJoinSideBtn" data-join-side="4" ' +
+        'style="background:#c18b2c">JOIN SIDE D</button>' +
+
+      '<button class="mwJoinCancel" id="mwJoinCancel">CANCEL</button>' +
+    '</div>';
+
+  document.body.appendChild(overlay);
+
+  function closeJoinMenu() {
+    overlay.style.display = "none";
+    selectedCountry = -1;
+  }
+
+  function openJoinMenu(k) {
+    var c = countries[k];
+
+    if (!c || !c.alive || c.side !== 0) return;
+
+    selectedCountry = k;
+
+    var army = Math.max(0, Math.round(c.army || 0));
+
+    rawEl("mwJoinWarCountry").textContent = c.name;
+
+    rawEl("mwJoinWarInfo").textContent =
+      "Active army: " +
+      (typeof mwFormatSoldiers === "function"
+        ? mwFormatSoldiers(army)
+        : Math.round(army * 1000).toLocaleString("en-US")) +
+      " soldiers";
+
+    overlay.style.display = "flex";
+  }
+
+  // Close popup
+  rawEl("mwJoinCancel").addEventListener(
+    "click",
+    closeJoinMenu
+  );
+
+  overlay.addEventListener("click", function (e) {
+    if (e.target === overlay) closeJoinMenu();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeJoinMenu();
+  });
+
+  // Join selected side
+  overlay.querySelectorAll("[data-join-side]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (phase !== "war") {
+        closeJoinMenu();
+        return;
+      }
+
+      var k = selectedCountry;
+      var side = parseInt(
+        btn.getAttribute("data-join-side"),
+        10
+      );
+
+      var c = countries[k];
+
+      if (
+        k < 0 ||
+        !c ||
+        !c.alive ||
+        c.side !== 0 ||
+        side < 1 ||
+        side > NSIDES
+      ) {
+        closeJoinMenu();
+        return;
+      }
+
+      var name = c.name;
+
+      // Keep the country's existing army.
+      if (!isFinite(c.army)) {
+        c.army = c.troops0 || 0;
+      }
+
+      // Initialize reserve only if it does not exist.
+      if (
+        typeof mwInitializeCountryReserve === "function" &&
+        !isFinite(c.reserve)
+      ) {
+        mwInitializeCountryReserve(c);
+      }
+
+      // Add the country to the selected side.
+      setSide(k, side);
+
+      // A side can join or become active during the war.
+      activeSides[side] = true;
+
+      // Enable normal participation.
+      c.alive = true;
+
+      if (!isFinite(c.missiles)) {
+        c.missiles = c.msl0 || 0;
+      }
+
+      addLog(
+        "🤝 " + name + " joined " + SIDE_NAME[side] + "!"
+      );
+
+      setMsg(
+        name + " joined " + SIDE_NAME[side] + "!"
+      );
+
+      updateSideUI();
+
+      closeJoinMenu();
+    });
+  });
+
+  // Intercept map clicks while war is active.
+  var MW_previousOnMapClickForJoin = onMapClick;
+
+  onMapClick = function (i) {
+    if (phase !== "war") {
+      MW_previousOnMapClickForJoin(i);
+      return;
+    }
+
+    if (i < 0) return;
+
+    var k = owner[i];
+
+    if (k < 0 || !countries[k]) return;
+
+    if (!countries[k].alive) return;
+
+    if (countries[k].side !== 0) {
+      setMsg(
+        countries[k].name +
+        " is already in " +
+        SIDE_NAME[countries[k].side] + "."
+      );
+      return;
+    }
+
+    openJoinMenu(k);
+  };
+
+  console.log("Join ongoing war system enabled.");
+})();
+/* =====================================================
+   FLAG VIEW — FULL COUNTRY TERRITORY
+   National flags fill each country's actual map shape.
+   All scenarios supported.
+   ===================================================== */
+
+var MW_FLAG_VIEW = false;
+var MW_FLAG_IMAGES = Object.create(null);
+var MW_FLAG_COUNTRY_CACHE = [];
+var MW_FLAG_OWNER_SNAPSHOT = new Int16Array(N);
+
+var MW_FLAG_OVERLAY = document.createElement("canvas");
+MW_FLAG_OVERLAY.width = base.width;
+MW_FLAG_OVERLAY.height = base.height;
+
+var MW_FLAG_CTX = MW_FLAG_OVERLAY.getContext("2d");
+var MW_FLAG_BUILD_TIMER = null;
+
+/* ---------- COUNTRY NAME TO FLAG CODE ---------- */
+
+var MW_FLAG_CODES = {
+  unitedstatesofamerica:"us", unitedstates:"us", usa:"us",
+  china:"cn", india:"in", russia:"ru", russianempire:"ru",
+  japan:"jp", germany:"de", unitedkingdom:"gb", britain:"gb",
+  greatbritain:"gb", british:"gb", britishempire:"gb",
+  france:"fr", italy:"it", canada:"ca", brazil:"br",
+  southkorea:"kr", australia:"au", mexico:"mx", spain:"es",
+  indonesia:"id", turkey:"tr", ottomanempire:"tr",
+  seljukempire:"tr", netherlands:"nl", saudiarabia:"sa",
+  switzerland:"ch", poland:"pl", taiwan:"tw", belgium:"be",
+  argentina:"ar", sweden:"se", ireland:"ie", austria:"at",
+  austriahungary:"at", austrohungarianempire:"at",
+  israel:"il", thailand:"th", unitedarabemirates:"ae",
+  norway:"no", bangladesh:"bd", vietnam:"vn", malaysia:"my",
+  iran:"ir", egypt:"eg", nigeria:"ng", denmark:"dk",
+  southafrica:"za", philippines:"ph", colombia:"co",
+  pakistan:"pk", chile:"cl", finland:"fi", romania:"ro",
+  czechia:"cz", czechrepublic:"cz", portugal:"pt",
+  newzealand:"nz", greece:"gr", peru:"pe", iraq:"iq",
+  kazakhstan:"kz", algeria:"dz", ukraine:"ua", hungary:"hu",
+  kuwait:"kw", morocco:"ma", ethiopia:"et", kenya:"ke",
+  ecuador:"ec", dominicanrep:"do", dominicanrepublic:"do",
+  guatemala:"gt", oman:"om", slovakia:"sk", qatar:"qa",
+  cuba:"cu", venezuela:"ve", belarus:"by", uzbekistan:"uz",
+  bulgaria:"bg", serbia:"rs", croatia:"hr", lithuania:"lt",
+  slovenia:"si", tanzania:"tz", ghana:"gh", cotedivoire:"ci",
+  ivorycoast:"ci", demrepcongo:"cd",
+  democraticrepublicofthecongo:"cd", congo:"cg",
+  angola:"ao", srilanka:"lk", myanmar:"mm", burma:"mm",
+  uruguay:"uy", panama:"pa", costarica:"cr", luxembourg:"lu",
+  libya:"ly", latvia:"lv", estonia:"ee", tunisia:"tn",
+  jordan:"jo", uganda:"ug", lebanon:"lb", cameroon:"cm",
+  bolivia:"bo", paraguay:"py", zambia:"zm", azerbaijan:"az",
+  turkmenistan:"tm", georgia:"ge", kingdomofgeorgia:"ge",
+  emirateoftiflis:"ge", armenia:"am", syria:"sy", yemen:"ye",
+  afghanistan:"af", nepal:"np", cambodia:"kh", laos:"la",
+  mongolia:"mn", mongolempire:"mn", greatkhanate:"mn",
+  northkorea:"kp", senegal:"sn", mozambique:"mz",
+  madagascar:"mg", zimbabwe:"zw", botswana:"bw",
+  namibia:"na", gabon:"ga", eqguinea:"gq",
+  equatorialguinea:"gq", sudan:"sd", ssudan:"ss",
+  southsudan:"ss", somalia:"so", somaliland:"so",
+  chad:"td", niger:"ne", mali:"ml", burkinafaso:"bf",
+  mauritania:"mr", guinea:"gn", sierraleone:"sl",
+  liberia:"lr", togo:"tg", benin:"bj", malawi:"mw",
+  rwanda:"rw", burundi:"bi", eritrea:"er", djibouti:"dj",
+  centralafricanrep:"cf", centralafricanrepublic:"cf",
+  lesotho:"ls", eswatini:"sz", swaziland:"sz",
+  gambia:"gm", guineabissau:"gw", wsahara:"eh",
+  westernsahara:"eh", honduras:"hn", elsalvador:"sv",
+  nicaragua:"ni", haiti:"ht", jamaica:"jm",
+  trinidadandtobago:"tt", guyana:"gy", suriname:"sr",
+  belize:"bz", moldova:"md", albania:"al",
+  northmacedonia:"mk", macedonia:"mk",
+  bosniaandherz:"ba", bosniaandherzegovina:"ba",
+  montenegro:"me", kosovo:"xk", iceland:"is",
+  cyprus:"cy", ncyprus:"cy", northerncyprus:"cy",
+  kyrgyzstan:"kg", tajikistan:"tj", bhutan:"bt",
+  brunei:"bn", papuanewguinea:"pg", fiji:"fj",
+  solomonis:"sb", solomonislands:"sb", vanuatu:"vu",
+  timorleste:"tl", palestine:"ps", greenland:"gl",
+  puertorico:"pr", newcaledonia:"nc", falklandis:"fk",
+  falklandislands:"fk"
+};
+
+/* ---------- LOAD FLAG IMAGE ---------- */
+
+function mwGetFlagImage(code) {
+  if (!code) return null;
+
+  if (MW_FLAG_IMAGES[code]) {
+    return MW_FLAG_IMAGES[code];
+  }
+
+  var img = new Image();
+
+  MW_FLAG_IMAGES[code] = img;
+
+  img.onload = function () {
+    mwScheduleFlagBuild();
+  };
+
+  img.onerror = function () {
+    console.warn("Flag image unavailable:", code);
+  };
+
+  img.src = "https://flagcdn.com/w320/" + code + ".png";
+
+  return img;
+}
+
+function mwFlagCodeForCountry(c) {
+  var key = norm(c.name);
+
+  if (MW_FLAG_CODES[key]) {
+    return MW_FLAG_CODES[key];
+  }
+
+  // Historical dependent territories can use their controller's flag.
+  if (c.controllerIndex >= 0 && countries[c.controllerIndex]) {
+    var controller = norm(countries[c.controllerIndex].name);
+
+    if (MW_FLAG_CODES[controller]) {
+      return MW_FLAG_CODES[controller];
+    }
+  }
+
+  if (c.controllerName) {
+    var control = norm(c.controllerName);
+
+    if (MW_FLAG_CODES[control]) {
+      return MW_FLAG_CODES[control];
+    }
+  }
+
+  return null;
+}
+
+/* ---------- BUILD COUNTRY SHAPES ---------- */
+
+function mwBuildFlagCountryCache() {
+  MW_FLAG_COUNTRY_CACHE = [];
+
+  for (var k = 0; k < countries.length; k++) {
+    MW_FLAG_COUNTRY_CACHE[k] = {
+      path: new Path2D(),
+      minC: COLS,
+      minR: ROWS,
+      maxC: -1,
+      maxR: -1,
+      img: mwGetFlagImage(mwFlagCodeForCountry(countries[k]))
+    };
+  }
+
+  // Build an exact mask from the map's country cells.
+  for (var n = 0; n < landList.length; n++) {
+    var i = landList[n];
+    var k2 = owner[i];
+
+    if (k2 < 0 || !MW_FLAG_COUNTRY_CACHE[k2]) continue;
+
+    var item = MW_FLAG_COUNTRY_CACHE[k2];
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    item.path.rect(
+      col * CELL,
+      r * CELL,
+      CELL + 0.02,
+      CELL + 0.02
+    );
+
+    if (col < item.minC) item.minC = col;
+    if (col > item.maxC) item.maxC = col;
+    if (r < item.minR) item.minR = r;
+    if (r > item.maxR) item.maxR = r;
+  }
+
+  MW_FLAG_OWNER_SNAPSHOT.set(owner);
+
+  mwBuildFlagOverlay();
+}
+
+/* ---------- DRAW FLAGS INSIDE COUNTRY BORDERS ---------- */
+
+function mwBuildFlagOverlay() {
+  MW_FLAG_OVERLAY.width = base.width;
+  MW_FLAG_OVERLAY.height = base.height;
+
+  MW_FLAG_CTX = MW_FLAG_OVERLAY.getContext("2d");
+
+  MW_FLAG_CTX.setTransform(SS, 0, 0, SS, 0, 0);
+
+  for (var k = 0; k < MW_FLAG_COUNTRY_CACHE.length; k++) {
+    var item = MW_FLAG_COUNTRY_CACHE[k];
+
+    if (
+      !item ||
+      !item.img ||
+      !item.img.complete ||
+      !item.img.naturalWidth ||
+      item.maxC < 0
+    ) continue;
+
+    var x = item.minC * CELL;
+    var y = item.minR * CELL;
+
+    var w = (item.maxC - item.minC + 1) * CELL;
+    var h = (item.maxR - item.minR + 1) * CELL;
+
+    MW_FLAG_CTX.save();
+
+    // Clip the flag to the exact shape of the country.
+    MW_FLAG_CTX.clip(item.path);
+
+    MW_FLAG_CTX.drawImage(
+      item.img,
+      x,
+      y,
+      w,
+      h
+    );
+
+    MW_FLAG_CTX.restore();
+  }
+
+  if (MW_FLAG_VIEW) {
+    dirty = true;
+  }
+}
+
+/* ---------- REBUILD WHEN FLAGS FINISH LOADING ---------- */
+
+function mwScheduleFlagBuild() {
+  if (MW_FLAG_BUILD_TIMER) {
+    clearTimeout(MW_FLAG_BUILD_TIMER);
+  }
+
+  MW_FLAG_BUILD_TIMER = setTimeout(function () {
+    MW_FLAG_BUILD_TIMER = null;
+
+    if (MW_FLAG_VIEW) {
+      mwBuildFlagCountryCache();
+    }
+  }, 250);
+}
+
+/* ---------- DRAW FLAG OVER THE NORMAL MAP ---------- */
+
+var MW_drawBaseBeforeFlagView = drawBase;
+
+drawBase = function () {
+  MW_drawBaseBeforeFlagView();
+
+  if (!MW_FLAG_VIEW) return;
+
+  bctx.save();
+  bctx.setTransform(1, 0, 0, 1, 0, 0);
+  bctx.drawImage(MW_FLAG_OVERLAY, 0, 0);
+  bctx.restore();
+};
+
+/* ---------- UPDATE FLAGS AFTER TERRITORY CHANGES ---------- */
+
+function mwRebuildFlagCountry(k) {
+  if (k < 0 || k >= countries.length) return;
+
+  var item = MW_FLAG_COUNTRY_CACHE[k];
+  if (!item) return;
+
+  item.path = new Path2D();
+
+  item.minC = COLS;
+  item.minR = ROWS;
+  item.maxC = -1;
+  item.maxR = -1;
+
+  for (var n = 0; n < landList.length; n++) {
+    var i = landList[n];
+
+    if (owner[i] !== k) continue;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    item.path.rect(
+      col * CELL,
+      r * CELL,
+      CELL + 0.02,
+      CELL + 0.02
+    );
+
+    item.minC = Math.min(item.minC, col);
+    item.maxC = Math.max(item.maxC, col);
+    item.minR = Math.min(item.minR, r);
+    item.maxR = Math.max(item.maxR, r);
+  }
+}
+
+function mwUpdateFlagTerritoryCells(list) {
+  if (!MW_FLAG_VIEW || !list || !list.length) return;
+
+  var affected = Object.create(null);
+
+  for (var n = 0; n < list.length; n++) {
+    var i = list[n];
+
+    var oldOwner = MW_FLAG_OWNER_SNAPSHOT[i];
+    var newOwner = owner[i];
+
+    if (oldOwner === newOwner) continue;
+
+    if (oldOwner >= 0) affected[oldOwner] = true;
+    if (newOwner >= 0) affected[newOwner] = true;
+
+    MW_FLAG_OWNER_SNAPSHOT[i] = newOwner;
+  }
+
+  Object.keys(affected).forEach(function (k) {
+    mwRebuildFlagCountry(Number(k));
+  });
+
+  if (Object.keys(affected).length) {
+    mwBuildFlagOverlay();
+  }
+}
+
+var MW_repaintBeforeFlagView = repaintCells;
+
+repaintCells = function (list) {
+  MW_repaintBeforeFlagView(list);
+
+  if (!MW_FLAG_VIEW) return;
+
+  mwUpdateFlagTerritoryCells(list);
+
+  bctx.save();
+  bctx.setTransform(1, 0, 0, 1, 0, 0);
+  bctx.drawImage(MW_FLAG_OVERLAY, 0, 0);
+  bctx.restore();
+};
+
+/* ---------- MAP BUILDERS ---------- */
+
+var MW_buildWorldBeforeFlagView = buildWorld;
+
+buildWorld = function (topo) {
+  var result = MW_buildWorldBeforeFlagView(topo);
+
+  mwBuildFlagCountryCache();
+
+  return result;
+};
+
+var MW_buildHistoricalBeforeFlagView = mwBuildHistoricalWorld;
+
+mwBuildHistoricalWorld = function (data) {
+  var result = MW_buildHistoricalBeforeFlagView(data);
+
+  mwBuildFlagCountryCache();
+
+  return result;
+};
+
+/* ---------- RESET MAP ---------- */
+
+var MW_resetBeforeFlagView = resetToSetup;
+
+resetToSetup = function () {
+  var result = MW_resetBeforeFlagView();
+
+  if (MW_FLAG_VIEW) {
+    mwBuildFlagCountryCache();
+  }
+
+  return result;
+};
+
+/* ---------- FLAG VIEW BUTTON ---------- */
+
+(function () {
+  var host = rawEl("mapBox") || document.body;
+
+  if (host !== document.body) {
+    var position = window.getComputedStyle(host).position;
+
+    if (position === "static") {
+      host.style.position = "relative";
+    }
+  }
+
+  var button = document.createElement("button");
+
+  button.id = "mwFlagViewButton";
+  button.type = "button";
+  button.textContent = "🏳 FLAG VIEW: OFF";
+
+  button.style.cssText =
+    "position:" + (host === document.body ? "fixed" : "absolute") + ";" +
+    "top:10px;left:10px;z-index:150;" +
+    "padding:10px 14px;" +
+    "border:1px solid rgba(255,255,255,.3);" +
+    "border-radius:9px;" +
+    "background:linear-gradient(135deg,#263d52,#101d2b);" +
+    "color:#fff;font-size:11px;font-weight:900;" +
+    "letter-spacing:1px;cursor:pointer;" +
+    "box-shadow:0 5px 15px rgba(0,0,0,.4);";
+
+  button.addEventListener("click", function () {
+    MW_FLAG_VIEW = !MW_FLAG_VIEW;
+
+    button.textContent = MW_FLAG_VIEW
+      ? "🏳 FLAG VIEW: ON"
+      : "🏳 FLAG VIEW: OFF";
+
+    button.style.background = MW_FLAG_VIEW
+      ? "linear-gradient(135deg,#16864d,#075b38)"
+      : "linear-gradient(135deg,#263d52,#101d2b)";
+
+    if (MW_FLAG_VIEW) {
+      mwBuildFlagCountryCache();
+    }
+
+    dirty = true;
+    drawBase();
+    dirty = false;
+  });
+
+  host.appendChild(button);
+})();
+
+console.log("Full territory Flag View system installed.");
+/* =====================================================
+   FLAG VIEW IN LOBBY — FIX
+   ===================================================== */
+
+var MW_lobbyFlagRefreshTimer = null;
+
+function mwRefreshBothFlagMaps() {
+  if (!landList.length) return;
+
+  drawBase();
+  dirty = false;
+
+  // Update lobby preview
+  paintLobbyMap();
+
+  // Synchronize both buttons
+  var gameBtn = rawEl("mwFlagViewButton");
+  var lobbyBtn = rawEl("mwLobbyFlagViewButton");
+
+  [gameBtn, lobbyBtn].forEach(function (btn) {
+    if (!btn) return;
+
+    btn.textContent = MW_FLAG_VIEW
+      ? "🏳 FLAG VIEW: ON"
+      : "🏳 FLAG VIEW: OFF";
+
+    btn.style.background = MW_FLAG_VIEW
+      ? "linear-gradient(135deg,#16864d,#075b38)"
+      : "linear-gradient(135deg,#263d52,#101d2b)";
+  });
+}
+
+// Create a separate button inside the lobby map.
+(function () {
+  var map = rawEl("lobbyMap");
+  if (!map || !map.parentElement) return;
+
+  var host = map.parentElement;
+
+  if (getComputedStyle(host).position === "static") {
+    host.style.position = "relative";
+  }
+
+  var btn = document.createElement("button");
+  btn.id = "mwLobbyFlagViewButton";
+  btn.type = "button";
+
+  btn.style.cssText =
+    "position:absolute;top:10px;left:10px;z-index:1000;" +
+    "padding:10px 14px;border:1px solid rgba(255,255,255,.3);" +
+    "border-radius:9px;color:white;font-size:11px;font-weight:900;" +
+    "letter-spacing:1px;cursor:pointer;" +
+    "box-shadow:0 5px 15px rgba(0,0,0,.4);";
+
+  btn.addEventListener("click", function () {
+    MW_FLAG_VIEW = !MW_FLAG_VIEW;
+
+    if (MW_FLAG_VIEW) {
+      mwBuildFlagCountryCache();
+    }
+
+    mwRefreshBothFlagMaps();
+  });
+
+  host.appendChild(btn);
+  mwRefreshBothFlagMaps();
+})();
+
+// Existing gameplay button also refreshes the lobby preview.
+var MW_gameFlagButton = rawEl("mwFlagViewButton");
+
+if (MW_gameFlagButton) {
+  MW_gameFlagButton.addEventListener("click", function () {
+    setTimeout(mwRefreshBothFlagMaps, 50);
+  });
+}
+
+// Refresh lobby after flag images finish loading.
+var MW_previousFlagSchedule = mwScheduleFlagBuild;
+
+mwScheduleFlagBuild = function () {
+  MW_previousFlagSchedule();
+
+  if (MW_lobbyFlagRefreshTimer) {
+    clearTimeout(MW_lobbyFlagRefreshTimer);
+  }
+
+  MW_lobbyFlagRefreshTimer = setTimeout(function () {
+    if (!MW_FLAG_VIEW) return;
+
+    mwBuildFlagCountryCache();
+    mwRefreshBothFlagMaps();
+  }, 900);
+};
+
+// Initial synchronization.
+mwRefreshBothFlagMaps();
+/* =====================================================
+   FLAG VIEW PERFORMANCE FIX
+   Update only conquered cells instead of the whole map.
+   ===================================================== */
+
+(function () {
+  if (
+    typeof MW_FLAG_VIEW === "undefined" ||
+    typeof MW_FLAG_OVERLAY === "undefined" ||
+    typeof MW_FLAG_COUNTRY_CACHE === "undefined"
+  ) {
+    console.warn("Flag performance fix: FLAG VIEW not found.");
+    return;
+  }
+
+  var FAST_SS = SS;
+  var FAST_CELL = CELL;
+  var FAST_STAMPS = new Int32Array(N);
+  var FAST_STAMP_ID = 0;
+
+  // Draw the flag texture of one map cell.
+  function mwFastDrawFlagCell(i) {
+    if (i < 0 || i >= N || !land[i]) return;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    var px = col * FAST_CELL * FAST_SS;
+    var py = r * FAST_CELL * FAST_SS;
+    var size = Math.ceil(FAST_CELL * FAST_SS) + 1;
+
+    var g = MW_FLAG_CTX;
+
+    // Remove the previous owner's flag from this cell.
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(px, py, size, size);
+    g.restore();
+
+    var k = owner[i];
+    var item = MW_FLAG_COUNTRY_CACHE[k];
+
+    if (!item || !item.img ||
+        !item.img.complete || !item.img.naturalWidth ||
+        item.maxC < item.minC || item.maxR < item.minR) {
+      return;
+    }
+
+    var img = item.img;
+
+    // Preserve the flag's position relative to its country.
+    var bw = Math.max(1, item.maxC - item.minC + 1);
+    var bh = Math.max(1, item.maxR - item.minR + 1);
+
+    var u = Math.max(0, Math.min(0.999, (col + 0.5 - item.minC) / bw));
+    var v = Math.max(0, Math.min(0.999, (r + 0.5 - item.minR) / bh));
+
+    var sx = Math.floor(u * img.naturalWidth);
+    var sy = Math.floor(v * img.naturalHeight);
+
+    var sw = Math.max(1, Math.ceil(img.naturalWidth / bw));
+    var sh = Math.max(1, Math.ceil(img.naturalHeight / bh));
+
+    sw = Math.min(sw, img.naturalWidth - sx);
+    sh = Math.min(sh, img.naturalHeight - sy);
+
+    g.save();
+    g.setTransform(FAST_SS, 0, 0, FAST_SS, 0, 0);
+    g.imageSmoothingEnabled = true;
+
+    g.drawImage(
+      img,
+      sx, sy, sw, sh,
+      col * FAST_CELL,
+      r * FAST_CELL,
+      FAST_CELL + 0.02,
+      FAST_CELL + 0.02
+    );
+
+    g.restore();
+  }
+
+  // Update only cells whose owner changed.
+  function mwFastUpdateFlags(list) {
+    for (var n = 0; n < list.length; n++) {
+      var i = list[n];
+
+      if (i < 0 || i >= N) continue;
+
+      var previous = MW_FLAG_OWNER_SNAPSHOT[i];
+      var current = owner[i];
+
+      if (previous === current) continue;
+
+      MW_FLAG_OWNER_SNAPSHOT[i] = current;
+      mwFastDrawFlagCell(i);
+    }
+  }
+
+  // Keep the original local terrain and border repainting.
+  var originalLocalRepaint = MW_repaintBeforeFlagView;
+
+  repaintCells = function (list) {
+    originalLocalRepaint(list);
+
+    if (!MW_FLAG_VIEW || !list || !list.length) return;
+
+    mwFastUpdateFlags(list);
+
+    // Restore flag overlay only around changed cells.
+    FAST_STAMP_ID++;
+
+    var g = bctx;
+
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+
+    for (var n = 0; n < list.length; n++) {
+      var i = list[n];
+
+      var r = (i / COLS) | 0;
+      var col = i - r * COLS;
+
+      for (var dr = -1; dr <= 1; dr++) {
+        for (var dc = -1; dc <= 1; dc++) {
+          var rr = r + dr;
+          var cc = col + dc;
+
+          if (
+            rr < 0 || rr >= ROWS ||
+            cc < 0 || cc >= COLS
+          ) continue;
+
+          var j = rr * COLS + cc;
+
+          if (!land[j] || FAST_STAMPS[j] === FAST_STAMP_ID) {
+            continue;
+          }
+
+          FAST_STAMPS[j] = FAST_STAMP_ID;
+
+          var x = Math.floor(cc * FAST_CELL * FAST_SS);
+          var y = Math.floor(rr * FAST_CELL * FAST_SS);
+          var w = Math.ceil(FAST_CELL * FAST_SS) + 1;
+          var h = Math.ceil(FAST_CELL * FAST_SS) + 1;
+
+          g.drawImage(
+            MW_FLAG_OVERLAY,
+            x, y, w, h,
+            x, y, w, h
+          );
+        }
+      }
+    }
+
+    g.restore();
+  };
+
+  // Release large Path2D objects after the initial flag rendering.
+  var originalFlagBuild = mwBuildFlagOverlay;
+
+  mwBuildFlagOverlay = function () {
+    originalFlagBuild();
+
+    for (var k = 0; k < MW_FLAG_COUNTRY_CACHE.length; k++) {
+      var item = MW_FLAG_COUNTRY_CACHE[k];
+
+      if (item) item.path = null;
+    }
+  };
+
+  console.log("FLAG VIEW optimized: local cell updates enabled.");
+})();
+/* =====================================================
+   FLAG VIEW — FINAL MAP REBUILD AFTER WAR
+   ===================================================== */
+
+var MW_originalEndWarFlagFix = endWar;
+
+endWar = function (winner) {
+  MW_originalEndWarFlagFix(winner);
+
+  if (!MW_FLAG_VIEW) return;
+
+  requestAnimationFrame(function () {
+    try {
+      // Rebuild country shapes using final ownership.
+      mwBuildFlagCountryCache();
+
+      // Redraw the complete flag map.
+      drawBase();
+      dirty = false;
+
+      // Update the lobby preview too.
+      paintLobbyMap();
+
+      console.log("Final flag map rebuilt successfully.");
+
+    } catch (error) {
+      console.error("Final flag map rebuild failed:", error);
+    }
+  });
+};
+/* =====================================================
+   OCCUPIED TERRITORY VISUAL MARKER — FLAG VIEW
+   Captured land gets dark tint + diagonal white stripes.
+   ===================================================== */
+
+(function () {
+  if (
+    typeof MW_FLAG_VIEW === "undefined" ||
+    typeof MW_FLAG_OVERLAY === "undefined" ||
+    typeof MW_FLAG_COUNTRY_CACHE === "undefined" ||
+    typeof MW_FLAG_OWNER_SNAPSHOT === "undefined"
+  ) {
+    console.warn("Occupied territory: FLAG VIEW system not found.");
+    return;
+  }
+
+  function mwOccupiedCell(i) {
+    return land[i] && owner[i] !== ownerInit[i];
+  }
+
+  // Draw the occupation pattern over one map cell.
+  function mwDrawOccupiedPattern(i) {
+    if (!mwOccupiedCell(i)) return;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    var x = Math.floor(col * CELL * SS);
+    var y = Math.floor(r * CELL * SS);
+    var w = Math.ceil(CELL * SS);
+    var h = Math.ceil(CELL * SS);
+
+    var g = MW_FLAG_CTX;
+
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+
+    // Darken occupied territory.
+    g.fillStyle = "rgba(0,0,0,0.32)";
+    g.fillRect(x, y, w, h);
+
+    // White diagonal occupation stripe.
+    g.beginPath();
+    g.moveTo(x, y + h);
+    g.lineTo(x + w, y);
+
+    g.strokeStyle = "rgba(255,255,255,0.9)";
+    g.lineWidth = 1.2;
+    g.stroke();
+
+    g.restore();
+  }
+
+  // Rebuild the flag image for a changed cell.
+  function mwRefreshOccupiedFlagCell(i) {
+    if (i < 0 || i >= N || !land[i]) return;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    var x = Math.floor(col * CELL * SS);
+    var y = Math.floor(r * CELL * SS);
+    var w = Math.ceil(CELL * SS) + 1;
+    var h = Math.ceil(CELL * SS) + 1;
+
+    var g = MW_FLAG_CTX;
+
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+
+    // Clear old occupation marking.
+    g.clearRect(x, y, w, h);
+
+    var k = owner[i];
+    var item = MW_FLAG_COUNTRY_CACHE[k];
+
+    if (
+      item &&
+      item.img &&
+      item.img.complete &&
+      item.img.naturalWidth &&
+      item.maxC >= item.minC &&
+      item.maxR >= item.minR
+    ) {
+      var img = item.img;
+
+      var bw = Math.max(1, item.maxC - item.minC + 1);
+      var bh = Math.max(1, item.maxR - item.minR + 1);
+
+      var u = Math.max(0, Math.min(0.999,
+        (col + 0.5 - item.minC) / bw
+      ));
+
+      var v = Math.max(0, Math.min(0.999,
+        (r + 0.5 - item.minR) / bh
+      ));
+
+      var sx = Math.floor(u * img.naturalWidth);
+      var sy = Math.floor(v * img.naturalHeight);
+
+      var sw = Math.max(1, Math.ceil(img.naturalWidth / bw));
+      var sh = Math.max(1, Math.ceil(img.naturalHeight / bh));
+
+      sw = Math.min(sw, img.naturalWidth - sx);
+      sh = Math.min(sh, img.naturalHeight - sy);
+
+      g.drawImage(
+        img,
+        sx, sy, sw, sh,
+        x, y, w, h
+      );
+    }
+
+    g.restore();
+
+    // Add stripes only if the current owner differs
+    // from the original map owner.
+    mwDrawOccupiedPattern(i);
+
+    // Update the visible map cell.
+    bctx.save();
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    bctx.drawImage(
+      MW_FLAG_OVERLAY,
+      x, y, w, h,
+      x, y, w, h
+    );
+
+    bctx.restore();
+  }
+
+  // Add occupation markers after the complete flag map is built.
+  var MW_occupiedOriginalFlagBuilder = mwBuildFlagOverlay;
+
+  mwBuildFlagOverlay = function () {
+    MW_occupiedOriginalFlagBuilder();
+
+    if (!MW_FLAG_VIEW) return;
+
+    for (var n = 0; n < landList.length; n++) {
+      mwDrawOccupiedPattern(landList[n]);
+    }
+  };
+
+  // Update occupation marking only on changed territory.
+  var MW_occupiedOriginalRepaint = repaintCells;
+
+  repaintCells = function (list) {
+    MW_occupiedOriginalRepaint(list);
+
+    if (!MW_FLAG_VIEW || !list || !list.length) return;
+
+    for (var n = 0; n < list.length; n++) {
+      mwRefreshOccupiedFlagCell(list[n]);
+    }
+  };
+
+  console.log("Occupied territory flag markers enabled.");
+})();
+/* =====================================================
+   RESTORE ORIGINAL FLAGS BEFORE EVERY NEW WAR
+   Keeps conquered territories visible after war ends.
+   Restores original ownership when a new war begins.
+   ===================================================== */
+
+(function () {
+
+  function mwRestoreOriginalTerritories() {
+    if (!countries.length || !landList.length) return;
+
+    // Restore original ownership of every map cell.
+    owner.set(ownerInit);
+
+    // Restore each country's original territory statistics.
+    countries.forEach(function (c, k) {
+      c.cells = c.n0;
+      c.sx = c.sx0;
+      c.sy = c.sy0;
+      c.alive = true;
+
+      c.army = 0;
+      c.missiles = 0;
+      c.shield = 0;
+      c.surge = 0;
+      c.disrupt = 0;
+
+      sideArr[k] = c.side || 0;
+    });
+
+    // Clear old frontline data.
+    for (var k = 0; k < tg.length; k++) {
+      tg[k].length = 0;
+      tsrc[k].length = 0;
+    }
+
+    threat.fill(0);
+    allyMat.fill(0);
+    attMat.fill(0);
+    allyCount.fill(0);
+
+    frontList.length = 0;
+    pending.length = 0;
+    flashes.length = 0;
+
+    // Rebuild original national flags and remove occupation marks.
+    if (
+      typeof MW_FLAG_VIEW !== "undefined" &&
+      MW_FLAG_VIEW &&
+      typeof mwBuildFlagCountryCache === "function"
+    ) {
+      mwBuildFlagCountryCache();
+    }
+
+    // Redraw map and lobby preview.
+    drawBase();
+    dirty = false;
+    paintLobbyMap();
+
+    updateSideUI();
+
+    console.log("Original territories and flags restored.");
+  }
+
+  // Restore when the player presses RESTART / AGAIN.
+  var MW_previousResetForOriginalFlags = resetToSetup;
+
+  resetToSetup = function () {
+    var result = MW_previousResetForOriginalFlags();
+
+    mwRestoreOriginalTerritories();
+
+    return result;
+  };
+
+  // Also guarantee original territories before a new war starts.
+  var MW_previousStartForOriginalFlags = startWar;
+
+  startWar = function () {
+    mwRestoreOriginalTerritories();
+
+    MW_previousStartForOriginalFlags();
+  };
+
+})();/* =====================================================
+   OCCUPIED TERRITORY VISUAL MARKER — FLAG VIEW
+   Captured land gets dark tint + diagonal white stripes.
+   ===================================================== */
+
+(function () {
+  if (
+    typeof MW_FLAG_VIEW === "undefined" ||
+    typeof MW_FLAG_OVERLAY === "undefined" ||
+    typeof MW_FLAG_COUNTRY_CACHE === "undefined" ||
+    typeof MW_FLAG_OWNER_SNAPSHOT === "undefined"
+  ) {
+    console.warn("Occupied territory: FLAG VIEW system not found.");
+    return;
+  }
+
+  function mwOccupiedCell(i) {
+    return land[i] && owner[i] !== ownerInit[i];
+  }
+
+  // Draw the occupation pattern over one map cell.
+  function mwDrawOccupiedPattern(i) {
+    if (!mwOccupiedCell(i)) return;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    var x = Math.floor(col * CELL * SS);
+    var y = Math.floor(r * CELL * SS);
+    var w = Math.ceil(CELL * SS);
+    var h = Math.ceil(CELL * SS);
+
+    var g = MW_FLAG_CTX;
+
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+
+    // Darken occupied territory.
+    g.fillStyle = "rgba(0,0,0,0.32)";
+    g.fillRect(x, y, w, h);
+
+    // White diagonal occupation stripe.
+    g.beginPath();
+    g.moveTo(x, y + h);
+    g.lineTo(x + w, y);
+
+    g.strokeStyle = "rgba(255,255,255,0.9)";
+    g.lineWidth = 1.2;
+    g.stroke();
+
+    g.restore();
+  }
+
+  // Rebuild the flag image for a changed cell.
+  function mwRefreshOccupiedFlagCell(i) {
+    if (i < 0 || i >= N || !land[i]) return;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    var x = Math.floor(col * CELL * SS);
+    var y = Math.floor(r * CELL * SS);
+    var w = Math.ceil(CELL * SS) + 1;
+    var h = Math.ceil(CELL * SS) + 1;
+
+    var g = MW_FLAG_CTX;
+
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+
+    // Clear old occupation marking.
+    g.clearRect(x, y, w, h);
+
+    var k = owner[i];
+    var item = MW_FLAG_COUNTRY_CACHE[k];
+
+    if (
+      item &&
+      item.img &&
+      item.img.complete &&
+      item.img.naturalWidth &&
+      item.maxC >= item.minC &&
+      item.maxR >= item.minR
+    ) {
+      var img = item.img;
+
+      var bw = Math.max(1, item.maxC - item.minC + 1);
+      var bh = Math.max(1, item.maxR - item.minR + 1);
+
+      var u = Math.max(0, Math.min(0.999,
+        (col + 0.5 - item.minC) / bw
+      ));
+
+      var v = Math.max(0, Math.min(0.999,
+        (r + 0.5 - item.minR) / bh
+      ));
+
+      var sx = Math.floor(u * img.naturalWidth);
+      var sy = Math.floor(v * img.naturalHeight);
+
+      var sw = Math.max(1, Math.ceil(img.naturalWidth / bw));
+      var sh = Math.max(1, Math.ceil(img.naturalHeight / bh));
+
+      sw = Math.min(sw, img.naturalWidth - sx);
+      sh = Math.min(sh, img.naturalHeight - sy);
+
+      g.drawImage(
+        img,
+        sx, sy, sw, sh,
+        x, y, w, h
+      );
+    }
+
+    g.restore();
+
+    // Add stripes only if the current owner differs
+    // from the original map owner.
+    mwDrawOccupiedPattern(i);
+
+    // Update the visible map cell.
+    bctx.save();
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    bctx.drawImage(
+      MW_FLAG_OVERLAY,
+      x, y, w, h,
+      x, y, w, h
+    );
+
+    bctx.restore();
+  }
+
+  // Add occupation markers after the complete flag map is built.
+  var MW_occupiedOriginalFlagBuilder = mwBuildFlagOverlay;
+
+  mwBuildFlagOverlay = function () {
+    MW_occupiedOriginalFlagBuilder();
+
+    if (!MW_FLAG_VIEW) return;
+
+    for (var n = 0; n < landList.length; n++) {
+      mwDrawOccupiedPattern(landList[n]);
+    }
+  };
+
+  // Update occupation marking only on changed territory.
+  var MW_occupiedOriginalRepaint = repaintCells;
+
+  repaintCells = function (list) {
+    MW_occupiedOriginalRepaint(list);
+
+    if (!MW_FLAG_VIEW || !list || !list.length) return;
+
+    for (var n = 0; n < list.length; n++) {
+      mwRefreshOccupiedFlagCell(list[n]);
+    }
+  };
+
+  console.log("Occupied territory flag markers enabled.");
+})();/* =====================================================
+   FORCE RESTORE ORIGINAL FLAGS BEFORE NEW WAR
+   Fixes old button event listeners.
+   ===================================================== */
+
+function mwForceRestoreOriginalFlags() {
+  if (!countries.length || !landList.length) return;
+
+  // Restore original ownership.
+  owner.set(ownerInit);
+
+  // Restore original country territory sizes.
+  countries.forEach(function (c, k) {
+    c.cells = c.n0;
+    c.sx = c.sx0;
+    c.sy = c.sy0;
+    c.alive = true;
+
+    c.army = 0;
+    c.missiles = 0;
+    c.shield = 0;
+    c.surge = 0;
+    c.disrupt = 0;
+
+    sideArr[k] = c.side || 0;
+  });
+
+  // Clear previous battle data.
+  pending.length = 0;
+  frontList.length = 0;
+  flashes.length = 0;
+
+  threat.fill(0);
+  allyMat.fill(0);
+  attMat.fill(0);
+  allyCount.fill(0);
+
+  for (var k = 0; k < tg.length; k++) {
+    tg[k].length = 0;
+    tsrc[k].length = 0;
+  }
+
+  // Rebuild original flags and remove occupation stripes.
+  if (MW_FLAG_VIEW && typeof mwBuildFlagCountryCache === "function") {
+    mwBuildFlagCountryCache();
+  }
+
+  drawBase();
+  dirty = false;
+  paintLobbyMap();
+  updateSideUI();
+
+  console.log("Original flags restored before new war.");
+}
+
+/* Capture phase runs BEFORE the original button handlers. */
+
+["btnStart", "btnRestart", "btnAgain"].forEach(function (id) {
+  var button = rawEl(id);
+
+  if (!button || button.dataset.mwRestoreInstalled) return;
+
+  button.dataset.mwRestoreInstalled = "1";
+
+  button.addEventListener("click", function () {
+    mwForceRestoreOriginalFlags();
+  }, true);
+});/* =====================================================
+   KEEP PROGRESS — NEW WAR WITH OCCUPIED TERRITORIES
+   ===================================================== */
+
+(function () {
+
+  // Prepare a new war without resetting territorial ownership.
+  function mwStartNewWarKeepProgress() {
+    if (phase !== "over") return;
+
+    // Keep owner[] and ownerInit[] unchanged!
+    // This preserves conquered territories and occupation markers.
+
+    countries.forEach(function (c, k) {
+      c.side = 0;
+      sideArr[k] = 0;
+
+      c.color = colorFor(k, 0);
+
+      // Keep eliminated countries eliminated.
+      c.alive = c.cells > 0;
+
+      c.army = 0;
+      c.missiles = 0;
+      c.shield = 0;
+      c.surge = 0;
+      c.disrupt = 0;
+
+      // Refill reserves for the next war.
+      if (isFinite(c.reserve0)) {
+        c.reserve = c.reserve0;
+        c.reserveMobilized = 0;
+      }
+    });
+
+    activeSides.fill(false);
+
+    phase = "setup";
+    paused = false;
+    acc = 0;
+    noFront = 0;
+    tickCount = 0;
+
+    fleets = [];
+    navalFx = [];
+    arcs = [];
+    shots = [];
+    rockets = [];
+    flashes = [];
+    frontList = [];
+    pending = [];
+
+    lastAidLog = -99;
+    lastJointLog = -99;
+    lastMslLog = {};
+
+    threat.fill(0);
+    allyMat.fill(0);
+    attMat.fill(0);
+    allyCount.fill(0);
+
+    for (var k = 0; k < tg.length; k++) {
+      tg[k].length = 0;
+      tsrc[k].length = 0;
+    }
+
+    // Rebuild flags using the CURRENT ownership.
+    if (MW_FLAG_VIEW && typeof mwBuildFlagCountryCache === "function") {
+      mwBuildFlagCountryCache();
+    }
+
+    el("overlay").classList.add("hidden");
+
+    updatePauseBtn();
+    setSpeed(1);
+    showMode();
+
+    dirty = true;
+    drawBase();
+    dirty = false;
+
+    paintLobbyMap();
+    updateSideUI();
+
+    setMsg(
+      "Progress kept! Choose new sides and start another war."
+    );
+
+    console.log("New war setup created with occupied territories preserved.");
+  }
+
+  // Add KEEP PROGRESS underneath NEW WAR.
+  var newWarButton = rawEl("btnAgain");
+
+  if (newWarButton && newWarButton.parentNode) {
+
+    // Give the existing button the requested label.
+    newWarButton.textContent = "NEW WAR";
+
+    var keepButton = rawEl("mwKeepProgressButton");
+
+    if (!keepButton) {
+      keepButton = document.createElement("button");
+
+      keepButton.id = "mwKeepProgressButton";
+      keepButton.type = "button";
+      keepButton.textContent = "KEEP PROGRESS";
+
+      keepButton.style.cssText =
+        "display:block;width:100%;flex-basis:100%;" +
+        "margin-top:10px;padding:12px 18px;" +
+        "border:1px solid rgba(80,230,145,.55);" +
+        "border-radius:10px;" +
+        "background:linear-gradient(135deg,#20a85c,#08743c);" +
+        "color:white;font-size:13px;font-weight:900;" +
+        "letter-spacing:1.5px;cursor:pointer;" +
+        "box-shadow:0 5px 18px rgba(20,180,90,.2);";
+
+      newWarButton.parentNode.insertBefore(
+        keepButton,
+        newWarButton.nextSibling
+      );
+
+      keepButton.addEventListener(
+        "click",
+        mwStartNewWarKeepProgress
+      );
+    }
+  }
+
+  // Replace the old START WAR button to remove older
+  // automatic territory-reset click handlers.
+  var oldStartButton = rawEl("btnStart");
+
+  if (oldStartButton && oldStartButton.parentNode) {
+
+    var newStartButton = oldStartButton.cloneNode(true);
+
+    oldStartButton.parentNode.replaceChild(
+      newStartButton,
+      oldStartButton
+    );
+
+    newStartButton.addEventListener("click", function () {
+
+      if (typeof mwInitializeAllReserves === "function") {
+        mwInitializeAllReserves();
+      }
+
+      // Call the original start function without the old
+      // automatic territory restoration wrapper.
+      if (typeof MW_startWarBeforeReserve === "function") {
+        MW_startWarBeforeReserve();
+      } else {
+        startWar();
+      }
+
+    });
+  }
+
+  console.log("KEEP PROGRESS button installed.");
+
+})();/* =====================================================
+   KEEP PROGRESS — VICTORY REWARDS
+   Winning countries gain permanent army strength
+   according to the territory they captured.
+   ===================================================== */
+
+var MW_KEEP_START_OWNER = new Int16Array(N);
+var MW_KEEP_START_CELLS = [];
+var MW_KEEP_REWARDS = [];
+var MW_KEEP_WINNER = 0;
+var MW_KEEP_REWARD_READY = false;
+
+// Save the map state immediately before each new war.
+function mwSaveKeepWarSnapshot() {
+  MW_KEEP_START_OWNER.set(owner);
+
+  MW_KEEP_START_CELLS = countries.map(function (c) {
+    return Math.max(1, c.cells);
+  });
+
+  MW_KEEP_REWARDS = [];
+  MW_KEEP_WINNER = 0;
+  MW_KEEP_REWARD_READY = false;
+}
+
+// The existing Start War button calls this function.
+if (typeof MW_startWarBeforeReserve === "function") {
+  var MW_keepOriginalStart = MW_startWarBeforeReserve;
+
+  MW_startWarBeforeReserve = function () {
+    mwSaveKeepWarSnapshot();
+    return MW_keepOriginalStart.apply(this, arguments);
+  };
+}
+
+// Calculate captured territory when the war ends.
+var MW_keepOriginalEndWar = endWar;
+
+endWar = function (winner) {
+  MW_KEEP_REWARDS = [];
+  MW_KEEP_WINNER = winner || 0;
+  MW_KEEP_REWARD_READY = false;
+
+  if (winner > 0 && MW_KEEP_START_CELLS.length === countries.length) {
+    var captured = new Int32Array(countries.length);
+
+    for (var n = 0; n < landList.length; n++) {
+      var cell = landList[n];
+
+      var originalOwner = MW_KEEP_START_OWNER[cell];
+      var currentOwner = owner[cell];
+
+      if (
+        originalOwner !== currentOwner &&
+        currentOwner >= 0 &&
+        countries[currentOwner] &&
+        countries[currentOwner].side === winner
+      ) {
+        captured[currentOwner]++;
+      }
+    }
+
+    countries.forEach(function (c, k) {
+      if (!c.alive || c.side !== winner) return;
+      if (captured[k] <= 0) return;
+
+      var beforeCells = Math.max(1, MW_KEEP_START_CELLS[k]);
+
+      // 10% army growth for every 20% of starting
+      // territory captured, with a maximum 50% bonus.
+      var growth = Math.min(
+        0.50,
+        0.50 * captured[k] / beforeCells
+      );
+
+      var bonus = Math.max(
+        1,
+        Math.round(c.troops0 * growth)
+      );
+
+      MW_KEEP_REWARDS.push({
+        countryIndex: k,
+        name: c.name,
+        capturedCells: captured[k],
+        bonus: bonus
+      });
+    });
+
+    MW_KEEP_REWARD_READY = true;
+  }
+
+  return MW_keepOriginalEndWar.apply(this, arguments);
+};
+
+// Apply rewards AFTER the existing KEEP PROGRESS handler.
+var MW_keepRewardButton = rawEl("mwKeepProgressButton");
+
+if (MW_keepRewardButton) {
+  MW_keepRewardButton.addEventListener("click", function () {
+    if (!MW_KEEP_REWARD_READY) return;
+
+    var totalBonus = 0;
+    var totalCaptured = 0;
+
+    MW_KEEP_REWARDS.forEach(function (reward) {
+      var c = countries[reward.countryIndex];
+
+      if (!c) return;
+
+      // Permanent increase to future active army.
+      c.troops0 += reward.bonus;
+
+      // Keep military strength consistent.
+      c.power0 = c.troops0 * c.tech;
+
+      // Recalculate reserve according to the new army.
+      if (typeof mwInitializeCountryReserve === "function") {
+        mwInitializeCountryReserve(c);
+      } else {
+        c.reserve0 = (c.reserve0 || 0) + reward.bonus;
+        c.reserve = c.reserve0;
+      }
+
+      // Update the country's reset/editor baseline.
+      if (typeof snapDef === "function") {
+        c.def = snapDef(c);
+      }
+
+      totalBonus += reward.bonus;
+      totalCaptured += reward.capturedCells;
+
+      addLog(
+        "🏆 " + c.name +
+        " captured " + reward.capturedCells +
+        " map cells · +" +
+        mwFormatSoldiers(reward.bonus) +
+        " permanent soldiers"
+      );
+    });
+
+    MW_KEEP_REWARD_READY = false;
+
+    updateSideUI();
+
+    setMsg(
+      "Victory rewards: +" +
+      mwFormatSoldiers(totalBonus) +
+      " soldiers · " +
+      totalCaptured +
+      " territories captured."
+    );
+
+    console.log("Victory rewards applied:", MW_KEEP_REWARDS);
+  });
+}
+
+console.log("Keep Progress victory rewards enabled.");
+/* =====================================================
+   LIVE WAR CASUALTIES SYSTEM — ALL SCENARIOS
+   Counts actual soldiers lost during battles.
+   Internal army values are measured in thousands.
+   ===================================================== */
+
+// Format casualty numbers as actual soldiers.
+function mwFormatCasualties(value) {
+  var soldiers = Math.max(
+    0,
+    Math.round((Number(value) || 0) * 1000)
+  );
+
+  return soldiers.toLocaleString("en-US");
+}
+
+// Add casualties to a country.
+function mwRecordCountryCasualties(country, amount) {
+  if (!country) return;
+
+  amount = Number(amount);
+
+  if (!isFinite(amount) || amount <= 0) return;
+
+  country.casualties =
+    (Number(country.casualties) || 0) + amount;
+}
+
+/* ---------- PATCH ORIGINAL LAND BATTLES ---------- */
+
+function mwPatchCasualtyFunction(fn, changes, label) {
+  if (typeof fn !== "function") {
+    console.warn("Casualties: function not found:", label);
+    return fn;
+  }
+
+  var source = fn.toString();
+  var changed = 0;
+
+  changes.forEach(function (item) {
+    if (source.indexOf(item[0]) >= 0) {
+      source = source.replace(item[0], item[1]);
+      changed++;
+    }
+  });
+
+  if (!changed) {
+    console.warn("Casualties: no formulas patched in", label);
+    return fn;
+  }
+
+  try {
+    return new Function(
+      "return (" + source + ");"
+    )();
+  } catch (error) {
+    console.error("Casualties patch failed:", label, error);
+    return fn;
+  }
+}
+
+// Land battle losses.
+if (typeof MW_previousSimTick === "function") {
+  MW_previousSimTick = mwPatchCasualtyFunction(
+    MW_previousSimTick,
+    [
+      [
+        "A.army = Math.max(0, A.army - lossA);",
+        "mwRecordCountryCasualties(A, Math.min(A.army, lossA)); A.army = Math.max(0, A.army - lossA);"
+      ],
+      [
+        "D.army = Math.max(0, D.army - lossD);",
+        "mwRecordCountryCasualties(D, Math.min(D.army, lossD)); D.army = Math.max(0, D.army - lossD);"
+      ]
+    ],
+    "Land battles"
+  );
+}
+
+/* ---------- MISSILE CASUALTIES ---------- */
+
+if (typeof fireSalvo === "function") {
+  fireSalvo = mwPatchCasualtyFunction(
+    fireSalvo,
+    [
+      [
+        "D.army = Math.max(0, D.army - dmg);",
+        "mwRecordCountryCasualties(D, Math.min(D.army, dmg)); D.army = Math.max(0, D.army - dmg);"
+      ]
+    ],
+    "Missile attacks"
+  );
+}
+
+/* ---------- NAVAL LANDING CASUALTIES ---------- */
+
+if (typeof landing === "function") {
+  landing = mwPatchCasualtyFunction(
+    landing,
+    [
+      [
+        "D.army = Math.max(0, D.army - lossD);",
+        "mwRecordCountryCasualties(D, Math.min(D.army, lossD)); D.army = Math.max(0, D.army - lossD);"
+      ],
+      [
+        "troops = Math.max(0, troops - lossA);",
+        "mwRecordCountryCasualties(A, Math.min(troops, lossA)); troops = Math.max(0, troops - lossA);"
+      ]
+    ],
+    "Naval battles"
+  );
+}
+
+/* ---------- RESET CASUALTIES AT THE START OF EACH WAR ---------- */
+
+var MW_simTickBeforeCasualties = simTick;
+
+simTick = function () {
+  if (phase === "war" && tickCount === 0) {
+    countries.forEach(function (c) {
+      c.casualties = 0;
+    });
+  }
+
+  return MW_simTickBeforeCasualties.apply(this, arguments);
+};
+
+/* ---------- COUNTRY TOOLTIP ---------- */
+
+var MW_showTipBeforeCasualties = showTip;
+
+showTip = function (e, i) {
+  MW_showTipBeforeCasualties(e, i);
+
+  if (i < 0 || !land[i]) return;
+
+  var k = owner[i];
+  var c = countries[k];
+  var tip = rawEl("tip");
+
+  if (!c || !tip || tip.classList.contains("hidden")) return;
+
+  tip.innerHTML +=
+    "<br><span style='color:#ff8585;font-weight:800'>" +
+    "☠ Casualties: " +
+    mwFormatCasualties(c.casualties) +
+    "</span>";
+};
+
+/* ---------- SIDE COUNTRY LIST ---------- */
+
+var MW_listBeforeCasualties = listHtml;
+
+listHtml = function (side) {
+  var html = MW_listBeforeCasualties(side);
+
+  countries.forEach(function (c) {
+    if (c.side !== side) return;
+
+    var marker = "<span>" + c.name;
+    var start = html.indexOf(marker);
+
+    if (start < 0) return;
+
+    var end = html.indexOf("</em>", start);
+
+    if (end < 0) return;
+
+    var casualtyLine =
+      '<small style="display:block;color:#ff8585;' +
+      'font-size:9px;font-weight:700;">' +
+      '☠ Lost: ' +
+      mwFormatCasualties(c.casualties) +
+      "</small>";
+
+    html =
+      html.slice(0, end) +
+      casualtyLine +
+      html.slice(end);
+  });
+
+  return html;
+};
+
+updateSideUI();
+
+console.log("War casualties tracking enabled.");
+/* =====================================================
+   KEEP PROGRESS — PERMANENT ANNEXATION + FLAG FIX
+   ===================================================== */
+
+function mwCommitKeptTerritory() {
+  if (!countries.length || !landList.length) return;
+
+  var counts = new Int32Array(countries.length);
+  var sumX = new Float64Array(countries.length);
+  var sumY = new Float64Array(countries.length);
+
+  // Count the current territory of every country.
+  for (var n = 0; n < landList.length; n++) {
+    var i = landList[n];
+    var k = owner[i];
+
+    if (k < 0 || k >= countries.length) continue;
+
+    var r = (i / COLS) | 0;
+    var col = i - r * COLS;
+
+    counts[k]++;
+    sumX[k] += col;
+    sumY[k] += r;
+  }
+
+  // Make current ownership the new permanent baseline.
+  ownerInit.set(owner);
+
+  countries.forEach(function (c, k) {
+    c.cells = counts[k];
+    c.n0 = counts[k];
+
+    c.sx = sumX[k];
+    c.sy = sumY[k];
+
+    c.sx0 = sumX[k];
+    c.sy0 = sumY[k];
+
+    c.alive = counts[k] > 0;
+  });
+
+  // Update flag ownership snapshot.
+  if (typeof MW_FLAG_OWNER_SNAPSHOT !== "undefined") {
+    MW_FLAG_OWNER_SNAPSHOT.set(owner);
+  }
+
+  // Clear old occupation and frontline data.
+  frontList.length = 0;
+  pending.length = 0;
+  flashes.length = 0;
+
+  for (var k = 0; k < tg.length; k++) {
+    tg[k].length = 0;
+    tsrc[k].length = 0;
+  }
+
+  threat.fill(0);
+  allyMat.fill(0);
+  attMat.fill(0);
+  allyCount.fill(0);
+
+  // Rebuild flags using the new country ownership.
+  if (
+    MW_FLAG_VIEW &&
+    typeof mwBuildFlagCountryCache === "function"
+  ) {
+    mwBuildFlagCountryCache();
+  }
+
+  // Redraw both maps.
+  dirty = true;
+  drawBase();
+  dirty = false;
+
+  paintLobbyMap();
+  updateSideUI();
+
+  setMsg(
+    "Progress saved! Captured territories are now permanently owned."
+  );
+
+  console.log("Kept territories annexed successfully.");
+}
+
+/* Run AFTER the existing KEEP PROGRESS click handler. */
+
+var mwKeepCommitButton = rawEl("mwKeepProgressButton");
+
+if (mwKeepCommitButton) {
+  mwKeepCommitButton.addEventListener("click", function () {
+    setTimeout(function () {
+      mwCommitKeptTerritory();
+    }, 100);
+  });
+}
+/* =====================================================
+   STOP WAR + WHITE PEACE
+   All scenarios — permanent territorial settlement
+   ===================================================== */
+
+var MW_WAR_START_OWNER = new Int16Array(N);
+var MW_WAR_START_SAVED = false;
+
+/* ---------- SAVE MAP BEFORE WAR ---------- */
+
+function mwSaveWarStartingTerritory() {
+  MW_WAR_START_OWNER.set(owner);
+  MW_WAR_START_SAVED = true;
+}
+
+// Capture the map before the START WAR button handlers.
+var MW_stopWarStartButton = rawEl("btnStart");
+
+if (MW_stopWarStartButton) {
+  MW_stopWarStartButton.addEventListener("click", function () {
+    if (phase !== "war") {
+      mwSaveWarStartingTerritory();
+    }
+  }, true);
+}
+
+// Also support direct calls to startWar().
+var MW_stopWarOriginalStart = startWar;
+
+startWar = function () {
+  if (phase !== "war" && !MW_WAR_START_SAVED) {
+    mwSaveWarStartingTerritory();
+  }
+
+  var result = MW_stopWarOriginalStart.apply(this, arguments);
+  mwUpdateWarControlButtons();
+
+  return result;
+};
+
+/* ---------- RECOUNT TERRITORIES ---------- */
+
+function mwRecountSettledTerritories() {
+  var counts = new Int32Array(countries.length);
+  var sx = new Float64Array(countries.length);
+  var sy = new Float64Array(countries.length);
+
+  for (var n = 0; n < landList.length; n++) {
+    var cell = landList[n];
+    var k = owner[cell];
+
+    if (k < 0 || k >= countries.length) continue;
+
+    var r = (cell / COLS) | 0;
+    var col = cell - r * COLS;
+
+    counts[k]++;
+    sx[k] += col;
+    sy[k] += r;
+  }
+
+  countries.forEach(function (c, k) {
+    c.cells = counts[k];
+    c.n0 = counts[k];
+
+    c.sx = sx[k];
+    c.sy = sy[k];
+
+    c.sx0 = sx[k];
+    c.sy0 = sy[k];
+
+    c.alive = counts[k] > 0;
+
+    if (!c.alive) {
+      c.army = 0;
+      c.missiles = 0;
+    }
+
+    sideArr[k] = c.side || 0;
+  });
+
+  // The settled map becomes the new permanent baseline.
+  ownerInit.set(owner);
+}
+
+/* ---------- CLEAR BATTLE DATA ---------- */
+
+function mwClearWarBattleData() {
+  fleets = [];
+  navalFx = [];
+  arcs = [];
+  shots = [];
+  rockets = [];
+
+  flashes = [];
+  frontList = [];
+  pending = [];
+
+  threat.fill(0);
+  allyMat.fill(0);
+  attMat.fill(0);
+  allyCount.fill(0);
+
+  for (var k = 0; k < tg.length; k++) {
+    tg[k].length = 0;
+    tsrc[k].length = 0;
+  }
+
+  lastAidLog = -99;
+  lastJointLog = -99;
+  lastMslLog = {};
+}
+
+/* ---------- FINALIZE WAR ---------- */
+
+function mwFinishWarDiplomatically(whitePeace) {
+  if (phase !== "war") return;
+
+  if (whitePeace) {
+    // Return every territory to its owner at the start of this war.
+    if (MW_WAR_START_SAVED) {
+      owner.set(MW_WAR_START_OWNER);
+    } else {
+      owner.set(ownerInit);
+    }
+  }
+
+  // Stop all fighting.
+  phase = "over";
+  paused = true;
+  acc = 0;
+
+  mwClearWarBattleData();
+
+  // Recalculate the final map ownership.
+  // This also updates the next game's starting map.
+  mwRecountSettledTerritories();
+
+  // Remove occupation stripes and rebuild national flags.
+  if (
+    MW_FLAG_VIEW &&
+    typeof mwBuildFlagCountryCache === "function"
+  ) {
+    mwBuildFlagCountryCache();
+
+    if (typeof MW_FLAG_OWNER_SNAPSHOT !== "undefined") {
+      MW_FLAG_OWNER_SNAPSHOT.set(owner);
+    }
+  }
+
+  dirty = true;
+  drawBase();
+  dirty = false;
+
+  paintLobbyMap();
+
+  updateSideUI();
+  updatePauseBtn();
+  showMode();
+
+  // Diplomatic end screen.
+  if (whitePeace) {
+    el("ovTitle").textContent = "🕊 WHITE PEACE";
+    el("ovTitle").style.color = "#8ee6bd";
+
+    el("ovText").textContent =
+      "All territories returned to their pre-war owners.";
+  } else {
+    el("ovTitle").textContent = "🛑 WAR STOPPED";
+    el("ovTitle").style.color = "#f0c46b";
+
+    el("ovText").textContent =
+      "Current territorial control has been confirmed and saved.";
+  }
+
+  el("overlay").classList.remove("hidden");
+
+  setMsg(
+    whitePeace
+      ? "White peace signed. Original borders restored."
+      : "War stopped. Current borders saved permanently."
+  );
+
+  mwUpdateWarControlButtons();
+
+  console.log(
+    whitePeace
+      ? "White peace completed."
+      : "War stopped and territorial gains saved."
+  );
+}
+
+/* ---------- BUTTONS ---------- */
+
+function mwUpdateWarControlButtons() {
+  var box = rawEl("mwWarDiplomacyControls");
+
+  if (box) {
+    box.style.display = phase === "war" ? "flex" : "none";
+  }
+}
+
+(function () {
+  var warPanel = rawEl("war");
+  if (!warPanel) return;
+
+  var controls = document.createElement("div");
+  controls.id = "mwWarDiplomacyControls";
+
+  controls.style.cssText =
+    "display:none;flex-wrap:wrap;gap:8px;" +
+    "width:100%;margin-top:10px;";
+
+  var stop = document.createElement("button");
+  stop.type = "button";
+  stop.textContent = "🛑 STOP WAR";
+
+  stop.style.cssText =
+    "flex:1;min-width:120px;padding:11px;" +
+    "border:1px solid #d8a34d;border-radius:9px;" +
+    "background:linear-gradient(135deg,#a66a20,#704313);" +
+    "color:#fff;font-weight:900;letter-spacing:1px;" +
+    "cursor:pointer;";
+
+  stop.addEventListener("click", function () {
+    mwFinishWarDiplomatically(false);
+  });
+
+  var peace = document.createElement("button");
+  peace.type = "button";
+  peace.textContent = "🕊 WHITE PEACE";
+
+  peace.style.cssText =
+    "flex:1;min-width:120px;padding:11px;" +
+    "border:1px solid #58c99a;border-radius:9px;" +
+    "background:linear-gradient(135deg,#168b60,#075b43);" +
+    "color:#fff;font-weight:900;letter-spacing:1px;" +
+    "cursor:pointer;";
+
+  peace.addEventListener("click", function () {
+    mwFinishWarDiplomatically(true);
+  });
+
+  controls.appendChild(stop);
+  controls.appendChild(peace);
+  warPanel.appendChild(controls);
+
+})();
+
+mwUpdateWarControlButtons();
+
+console.log("STOP WAR and WHITE PEACE installed.");
+// FIX: SHOW STOP WAR AND WHITE PEACE BUTTONS
+(function () {
+  if (document.getElementById("mwDiplomaticControls")) return;
+
+  const panel = document.createElement("div");
+  panel.id = "mwDiplomaticControls";
+
+  panel.style.cssText = `
+    position: fixed;
+    top: 15px;
+    right: 15px;
+    z-index: 999999;
+    display: none;
+    gap: 10px;
+    padding: 10px;
+    background: rgba(15, 20, 30, 0.95);
+    border: 1px solid #687386;
+    border-radius: 12px;
+    box-shadow: 0 4px 18px #0008;
+  `;
+
+  function makeButton(id, label, color) {
+    const button = document.createElement("button");
+    button.id = id;
+    button.textContent = label;
+    button.style.cssText = `
+      padding: 12px 17px;
+      border: 0;
+      border-radius: 8px;
+      background: ${color};
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+      font-size: 13px;
+    `;
+    return button;
+  }
+
+  const stopBtn = makeButton(
+    "mwStopWarNowBtn",
+    "STOP WAR",
+    "#b83232"
+  );
+
+  const peaceBtn = makeButton(
+    "mwWhitePeaceNowBtn",
+    "WHITE PEACE",
+    "#3477bd"
+  );
+
+  panel.appendChild(stopBtn);
+  panel.appendChild(peaceBtn);
+  document.body.appendChild(panel);
+
+  function updateButtons() {
+    const warRunning =
+      typeof phase !== "undefined" && phase === "war";
+
+    panel.style.display = warRunning ? "flex" : "none";
+  }
+
+  stopBtn.addEventListener("click", function () {
+    if (typeof mwFinishWarDiplomatically === "function") {
+      mwFinishWarDiplomatically(false);
+    }
+    updateButtons();
+  });
+
+  peaceBtn.addEventListener("click", function () {
+    if (typeof mwFinishWarDiplomatically === "function") {
+      mwFinishWarDiplomatically(true);
+    }
+    updateButtons();
+  });
+
+  const startButton = document.getElementById("btnStart");
+
+  if (startButton) {
+    startButton.addEventListener("click", function () {
+      setTimeout(updateButtons, 100);
+    });
+  }
+
+  setInterval(updateButtons, 250);
+  updateButtons();
+})();
