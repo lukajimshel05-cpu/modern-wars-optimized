@@ -7504,3 +7504,3915 @@ console.log("STOP WAR and WHITE PEACE installed.");
   setInterval(updateButtons, 250);
   updateButtons();
 })();
+
+/* =====================================================
+   AI DEFENSIVE MODE + STRATEGIC WALLS
+   All scenarios
+   ===================================================== */
+
+(function () {
+  if (window.MW_DEFENSE_AI_INSTALLED) return;
+  window.MW_DEFENSE_AI_INSTALLED = true;
+
+  if (
+    typeof N !== "number" ||
+    typeof countries === "undefined" ||
+    typeof conquerSim !== "function" ||
+    typeof simTick !== "function" ||
+    typeof render !== "function"
+  ) {
+    console.error("Defensive AI: required game systems not found.");
+    return;
+  }
+
+  // Wall data for the map.
+  var wallLevels = new Uint8Array(N);
+  var wallCells = [];
+  var wallSegments = [];
+  var lastWallBuildTick = -1;
+
+  // Reset defensive mode for a new war.
+  function resetDefenseAI() {
+    countries.forEach(function (c) {
+      c.mwDefensiveMode = false;
+      c.mwDefenseLevel = 0;
+      c.mwWallIntegrity = 0;
+      c.mwDefenseLastLog = -999;
+    });
+
+    for (var i = 0; i < wallCells.length; i++) {
+      wallLevels[wallCells[i]] = 0;
+    }
+
+    wallCells = [];
+    wallSegments = [];
+    lastWallBuildTick = -1;
+  }
+
+  // Detect countries that are losing.
+  function updateDefensiveModes() {
+    if (phase !== "war") return false;
+
+    var changed = false;
+
+    countries.forEach(function (c, k) {
+      if (!c.alive || c.side <= 0) return;
+
+      var startingCells = Math.max(1, Number(c.n0) || c.cells);
+      var startingArmy = Math.max(1, Number(c.troops0) || 1);
+
+      var territoryLoss = Math.max(
+        0,
+        1 - c.cells / startingCells
+      );
+
+      var armyRatio = Math.max(
+        0,
+        (Number(c.army) || 0) / startingArmy
+      );
+
+      var underPressure =
+        typeof threat !== "undefined" && threat[k] > 0;
+
+      var level = 0;
+
+      // Critical situation.
+      if (
+        territoryLoss >= 0.40 ||
+        (underPressure && armyRatio <= 0.22)
+      ) {
+        level = 3;
+      }
+
+      // Serious losses.
+      else if (
+        territoryLoss >= 0.25 ||
+        (underPressure && armyRatio <= 0.40)
+      ) {
+        level = 2;
+      }
+
+      // Early defensive response.
+      else if (
+        territoryLoss >= 0.12 ||
+        (underPressure && armyRatio <= 0.58)
+      ) {
+        level = 1;
+      }
+
+      if (level > 0 && !c.mwDefensiveMode) {
+        c.mwDefensiveMode = true;
+        c.mwDefenseLevel = level;
+        c.mwWallIntegrity = 100;
+        c.mwDefenseLastLog = -999;
+
+        addLog(
+          "🛡 " + c.name +
+          " entered DEFENSIVE MODE · Level " + level
+        );
+
+        setMsg(
+          c.name + " is losing and has started building strategic walls!"
+        );
+
+        changed = true;
+      }
+
+      // Defensive mode remains active until the war ends.
+      if (c.mwDefensiveMode) {
+        if (level > c.mwDefenseLevel) {
+          c.mwDefenseLevel = level;
+          changed = true;
+
+          addLog(
+            "🧱 " + c.name +
+            " strengthened its defensive lines · Level " + level
+          );
+        }
+
+        // Repair walls slowly when there is no active pressure.
+        if (!underPressure && c.mwWallIntegrity < 100) {
+          c.mwWallIntegrity = Math.min(
+            100,
+            c.mwWallIntegrity + 0.18
+          );
+        }
+      }
+    });
+
+    return changed;
+  }
+
+  // Build visible wall segments from the active front lines.
+  function rebuildStrategicWalls() {
+    if (phase !== "war") {
+      for (var q = 0; q < wallCells.length; q++) {
+        wallLevels[wallCells[q]] = 0;
+      }
+
+      wallCells = [];
+      wallSegments = [];
+      return;
+    }
+
+    // Clear only the cells used by the previous wall.
+    for (var old = 0; old < wallCells.length; old++) {
+      wallLevels[wallCells[old]] = 0;
+    }
+
+    wallCells = [];
+    wallSegments = [];
+
+    var seen = new Uint8Array(N);
+
+    for (var attackerK = 0; attackerK < countries.length; attackerK++) {
+      var attacker = countries[attackerK];
+
+      if (!attacker.alive || attacker.side <= 0) continue;
+
+      var targets = tg[attackerK] || [];
+      var sources = tsrc[attackerK] || [];
+      var count = Math.min(targets.length, sources.length);
+
+      for (var n = 0; n < count; n++) {
+        var target = targets[n];
+        var source = sources[n];
+
+        if (target < 0 || target >= N) continue;
+        if (source < 0 || source >= N) continue;
+
+        var defenderK = owner[target];
+        var defender = countries[defenderK];
+
+        if (
+          !defender ||
+          !defender.alive ||
+          !defender.mwDefensiveMode ||
+          defender.mwWallIntegrity <= 0 ||
+          defender.side <= 0 ||
+          defender.side === attacker.side
+        ) continue;
+
+        var level = defender.mwDefenseLevel || 1;
+
+        if (!seen[target]) {
+          seen[target] = 1;
+          wallLevels[target] = level;
+          wallCells.push(target);
+
+          // Direction from attacker to defender.
+          var sr = (source / COLS) | 0;
+          var sc = source - sr * COLS;
+          var tr = (target / COLS) | 0;
+          var tc = target - tr * COLS;
+
+          var dx = tc - sc;
+          var dy = tr - sr;
+          var len = Math.sqrt(dx * dx + dy * dy) || 1;
+
+          // Wall runs perpendicular to the attack direction.
+          var nx = -dy / len;
+          var ny = dx / len;
+
+          var cx = (tc + 0.5) * CELL;
+          var cy = (tr + 0.5) * CELL;
+          var half = CELL * 0.48;
+
+          wallSegments.push({
+            x1: cx - nx * half,
+            y1: cy - ny * half,
+            x2: cx + nx * half,
+            y2: cy + ny * half,
+            level: level,
+            strength: defender.mwWallIntegrity
+          });
+        }
+      }
+    }
+
+    lastWallBuildTick = tickCount;
+  }
+
+  // Walls reduce the enemy's ability to capture territory.
+  var originalConquerSim = conquerSim;
+
+  conquerSim = function (attackerK, target) {
+    var defenderK = owner[target];
+    var attacker = countries[attackerK];
+    var defender = countries[defenderK];
+
+    var wallLevel =
+      target >= 0 && target < N
+        ? wallLevels[target]
+        : 0;
+
+    if (
+      wallLevel > 0 &&
+      attacker &&
+      defender &&
+      defender.mwDefensiveMode &&
+      defender.mwWallIntegrity > 0 &&
+      attacker.side !== defender.side
+    ) {
+      var attackPower = Math.max(
+        0.01,
+        attacker.army * attacker.tech
+      );
+
+      var defensePower = Math.max(
+        0.01,
+        defender.army * defender.tech
+      );
+
+      var pressure = attackPower / defensePower;
+
+      // Higher wall levels provide stronger protection.
+      var blockChance =
+        0.42 +
+        wallLevel * 0.09 +
+        (defender.mwWallIntegrity / 100) * 0.12;
+
+      // A much stronger attacking force can break through.
+      blockChance -= Math.min(
+        0.22,
+        Math.max(0, pressure - 1) * 0.10
+      );
+
+      blockChance = Math.max(
+        0.25,
+        Math.min(0.82, blockChance)
+      );
+
+      // Extra losses for attacking troops at the wall.
+      var extraLoss = Math.min(
+        0.9,
+        Math.max(0.02, attacker.army * (
+          0.0006 + wallLevel * 0.00025
+        ))
+      );
+
+      attacker.army = Math.max(
+        0,
+        attacker.army - extraLoss
+      );
+
+      if (Math.random() < blockChance) {
+        // The wall holds.
+        defender.mwWallIntegrity = Math.max(
+          0,
+          defender.mwWallIntegrity -
+          (4 + Math.min(5, pressure * 2))
+        );
+
+        if (
+          tickCount - defender.mwDefenseLastLog >= 15
+        ) {
+          addLog(
+            "🧱 " + defender.name +
+            "'s strategic wall stopped " +
+            attacker.name + "'s advance!"
+          );
+
+          defender.mwDefenseLastLog = tickCount;
+        }
+
+        return;
+      }
+
+      // The attacker broke through this section.
+      defender.mwWallIntegrity = Math.max(
+        0,
+        defender.mwWallIntegrity -
+        (12 + Math.min(8, pressure * 2))
+      );
+    }
+
+    return originalConquerSim.apply(this, arguments);
+  };
+
+  // Draw strategic walls over the map.
+  var originalRender = render;
+
+  render = function () {
+    originalRender.apply(this, arguments);
+
+    if (phase !== "war" || !wallSegments.length) return;
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    wallSegments.forEach(function (wall) {
+      var width = 5 / Math.max(0.5, view.z);
+
+      // Dark outer wall.
+      ctx.beginPath();
+      ctx.moveTo(wall.x1, wall.y1);
+      ctx.lineTo(wall.x2, wall.y2);
+      ctx.lineWidth = width;
+      ctx.strokeStyle = "rgba(0,0,0,0.9)";
+      ctx.stroke();
+
+      // Bright defensive wall.
+      ctx.beginPath();
+      ctx.moveTo(wall.x1, wall.y1);
+      ctx.lineTo(wall.x2, wall.y2);
+      ctx.lineWidth = width * 0.55;
+
+      ctx.strokeStyle =
+        wall.level >= 3 ? "#ff765d" :
+        wall.level === 2 ? "#ffc65c" :
+        "#65d9ff";
+
+      ctx.stroke();
+
+      // Small fortification marks.
+      var mx = (wall.x1 + wall.x2) / 2;
+      var my = (wall.y1 + wall.y2) / 2;
+
+      ctx.beginPath();
+      ctx.arc(mx, my, 1.8 / Math.max(0.5, view.z), 0, Math.PI * 2);
+      ctx.fillStyle = "#fff3c2";
+      ctx.fill();
+    });
+
+    ctx.restore();
+
+    // Defensive status labels.
+    var rect = cv.getBoundingClientRect();
+    if (!rect.width) return;
+
+    var scale = cv.width / rect.width;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = "bold " + Math.round(10 * scale) + "px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    countries.forEach(function (c) {
+      if (
+        !c.alive ||
+        !c.mwDefensiveMode ||
+        c.cells <= 0
+      ) return;
+
+      var x =
+        (c.sx / c.cells + 0.5) * CELL * view.z + view.x;
+
+      var y =
+        (c.sy / c.cells + 0.5) * CELL * view.z + view.y;
+
+      if (x < 0 || y < 0 || x > cv.width || y > cv.height) return;
+
+      var label = "🛡 DEFENSIVE MODE";
+      var w = ctx.measureText(label).width + 12 * scale;
+      var h = 17 * scale;
+
+      ctx.fillStyle = "rgba(5,15,25,0.9)";
+      ctx.fillRect(x - w / 2, y - h / 2, w, h);
+
+      ctx.fillStyle = "#ffd06b";
+      ctx.fillText(label, x, y);
+    });
+
+    ctx.restore();
+  };
+
+  // Show defensive status when inspecting a country.
+  var originalShowTip = showTip;
+
+  showTip = function (e, i) {
+    originalShowTip.apply(this, arguments);
+
+    if (phase !== "war" || i < 0 || !land[i]) return;
+
+    var defender = countries[owner[i]];
+    var tip = rawEl("tip");
+
+    if (
+      !defender ||
+      !tip ||
+      !defender.mwDefensiveMode
+    ) return;
+
+    tip.innerHTML +=
+      "<br><span style='color:#ffd06b;font-weight:900'>" +
+      "🛡 DEFENSIVE MODE · LEVEL " +
+      defender.mwDefenseLevel +
+      "</span>" +
+      "<br>Wall strength: " +
+      Math.round(defender.mwWallIntegrity) + "%";
+  };
+
+  // Add a defensive badge to the country list.
+  var originalListHtml = listHtml;
+
+  listHtml = function (side) {
+    var html = originalListHtml.apply(this, arguments);
+
+    countries.forEach(function (c) {
+      if (
+        c.side !== side ||
+        !c.mwDefensiveMode
+      ) return;
+
+      var marker = "<span>" + c.name;
+      var replacement =
+        marker +
+        ' <small style="color:#ffd06b;font-weight:900;">🛡 DEFENSE</small>';
+
+      html = html.replace(marker, replacement);
+    });
+
+    return html;
+  };
+
+  // Update mode and wall positions during every war tick.
+  var originalSimTick = simTick;
+
+  simTick = function () {
+    var changedBefore = updateDefensiveModes();
+
+    if (phase === "war" && changedBefore) {
+      rebuildStrategicWalls();
+    }
+
+    var result = originalSimTick.apply(this, arguments);
+
+    if (phase === "war") {
+      var changedAfter = updateDefensiveModes();
+
+      if (
+        changedAfter ||
+        tickCount !== lastWallBuildTick
+      ) {
+        rebuildStrategicWalls();
+      }
+    } else {
+      rebuildStrategicWalls();
+    }
+
+    return result;
+  };
+
+  // Reset defensive mode before a new war.
+  var startButton = rawEl("btnStart");
+
+  if (startButton) {
+    startButton.addEventListener("click", function () {
+      resetDefenseAI();
+
+      setTimeout(function () {
+        if (phase === "war") {
+          updateDefensiveModes();
+
+          if (typeof rebuildTargets === "function") {
+            rebuildTargets();
+          }
+
+          rebuildStrategicWalls();
+        }
+      }, 100);
+    }, true);
+  }
+
+  // Also handle direct calls to startWar().
+  var previousStartWar = startWar;
+
+  startWar = function () {
+    resetDefenseAI();
+
+    var result = previousStartWar.apply(this, arguments);
+
+    if (phase === "war") {
+      updateDefensiveModes();
+
+      if (typeof rebuildTargets === "function") {
+        rebuildTargets();
+      }
+
+      rebuildStrategicWalls();
+    }
+
+    return result;
+  };
+
+  // Clear defensive mode when returning to setup.
+  var previousResetToSetup = resetToSetup;
+
+  resetToSetup = function () {
+    var result = previousResetToSetup.apply(this, arguments);
+    resetDefenseAI();
+    return result;
+  };
+
+  console.log("AI DEFENSIVE MODE + STRATEGIC WALLS enabled.");
+})();
+
+/* =====================================================
+   AIRSTRIKE + BIG EXPLOSION SYSTEM
+   Abstract game mechanic — all non-medieval scenarios
+   ===================================================== */
+
+(function () {
+  if (window.MW_BOMB_SYSTEM_INSTALLED) return;
+  window.MW_BOMB_SYSTEM_INSTALLED = true;
+
+  var MW_BOMB_EVENTS = [];
+  var MW_BOMB_RADIATION_ZONES = [];
+  var MW_BOMB_MAX_EVENTS = 60;
+  var MW_BOMB_ACTIVE = false;
+  var MW_BOMB_LAST_GLOBAL_TICK = -1;
+
+  function mwBombClamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function mwBombReset() {
+    MW_BOMB_EVENTS = [];
+   MW_BOMB_RADIATION_ZONES = [];
+    MW_BOMB_ACTIVE = false;
+    MW_BOMB_LAST_GLOBAL_TICK = -1;
+
+    countries.forEach(function (c) {
+      c._mwBombLastTick = -99999;
+    });
+  }
+
+  // Select an enemy map cell on the active front.
+  function mwBombFindTarget(k) {
+    var targets = tg[k] || [];
+
+    if (!targets.length) return -1;
+
+    for (var tries = 0; tries < 15; tries++) {
+      var cell = targets[
+        Math.floor(Math.random() * targets.length)
+      ];
+
+      if (cell < 0 || cell >= N) continue;
+
+      var defenderK = owner[cell];
+      var defender = countries[defenderK];
+
+      if (
+        !defender ||
+        !defender.alive ||
+        defender.side <= 0 ||
+        defender.side === countries[k].side
+      ) continue;
+
+      return cell;
+    }
+
+    return -1;
+  }
+
+  // Calculate the abstract chance of a successful strike.
+  function mwBombHitChance(attacker, defender) {
+    var chance = 68;
+
+    chance += (attacker.tech - defender.tech) * 8;
+    chance -= (Number(defender.adef) || 0.15) * 24;
+
+    // Defensive Mode reduces the chance.
+    if (defender.mwDefensiveMode) {
+      chance -= 8;
+      chance -= (defender.mwDefenseLevel || 1) * 5;
+
+      var wallStrength = Number(defender.mwWallIntegrity) || 0;
+      chance -= wallStrength * 0.06;
+    }
+
+    return mwBombClamp(chance, 15, 90);
+  }
+
+  // Create a visible falling-bomb event.
+  function mwBombCreateEvent(attackerK, defenderK, cell, chance) {
+    var row = (cell / COLS) | 0;
+    var col = cell - row * COLS;
+
+    var x = (col + 0.5) * CELL;
+    var y = (row + 0.5) * CELL;
+
+    var successful = Math.random() * 100 < chance;
+
+    MW_BOMB_EVENTS.push({
+      attacker: attackerK,
+      defender: defenderK,
+      cell: cell,
+
+      x: x,
+      y: y,
+
+      start: performance.now(),
+      duration: 850,
+
+      chance: Math.round(chance),
+      successful: successful,
+
+      resolved: false,
+      impactAt: 0
+    });
+
+    if (MW_BOMB_EVENTS.length > MW_BOMB_MAX_EVENTS) {
+      MW_BOMB_EVENTS.shift();
+    }
+  }
+
+  // Countries periodically attempt a strike.
+  function mwBombTryLaunches() {
+    if (phase !== "war") return;
+
+    // Modern-style airstrikes are disabled in medieval scenarios.
+    if (
+      typeof MW_MEDIEVAL_ACTIVE !== "undefined" &&
+      MW_MEDIEVAL_ACTIVE
+    ) return;
+
+    if (tickCount % 14 !== 0) return;
+
+    var launched = 0;
+
+    for (var k = 0; k < countries.length; k++) {
+      if (launched >= 3) break;
+
+      var A = countries[k];
+
+      if (
+        !A.alive ||
+        A.side <= 0 ||
+        !tg[k] ||
+        !tg[k].length
+      ) continue;
+
+      if (tickCount - (A._mwBombLastTick || -99999) < 28) {
+        continue;
+      }
+
+      A._mwBombLastTick = tickCount;
+
+      var launchChance = mwBombClamp(
+        0.18 + (A.tech - 1) * 0.04,
+        0.08,
+        0.30
+      );
+
+      if (Math.random() > launchChance) continue;
+
+      var target = mwBombFindTarget(k);
+      if (target < 0) continue;
+
+      var defenderK = owner[target];
+      var D = countries[defenderK];
+
+      if (!D) continue;
+
+      var hitChance = mwBombHitChance(A, D);
+
+      mwBombCreateEvent(
+        k,
+        defenderK,
+        target,
+        hitChance
+      );
+
+      launched++;
+    }
+  }
+
+  // Apply abstract game damage after the animation reaches the map.
+  function mwBombResolveEvents() {
+    var now = performance.now();
+
+    MW_BOMB_EVENTS.forEach(function (event) {
+      if (event.resolved) return;
+
+      if (now - event.start < event.duration) return;
+
+      event.resolved = true;
+      event.impactAt = now;
+
+      var A = countries[event.attacker];
+      var D = countries[event.defender];
+
+      if (!event.successful) {
+        if (A && D) {
+          addLog(
+            "🛡 " + D.name +
+            " intercepted an airstrike from " + A.name +
+            " · " + event.chance + "% success chance"
+          );
+        }
+
+        return;
+      }
+
+      // The original target must still belong to the defender.
+      if (
+        !A ||
+        !D ||
+        !D.alive ||
+        owner[event.cell] !== event.defender
+      ) {
+        addLog("💥 Airstrike missed its original target.");
+        return;
+      }
+
+      // Abstract percentage-based army damage.
+      var damagePercent =
+        0.025 +
+        Math.min(0.02, Math.max(0, A.tech - 1) * 0.008);
+
+      // Defensive walls absorb part of the game damage.
+      if (
+        D.mwDefensiveMode &&
+        (Number(D.mwWallIntegrity) || 0) > 0
+      ) {
+        damagePercent *= 0.55;
+
+        D.mwWallIntegrity = Math.max(
+          0,
+          D.mwWallIntegrity - 10
+        );
+      }
+
+      var damage = Math.min(
+        D.army,
+        D.army * damagePercent
+      );
+
+      D.army = Math.max(0, D.army - damage);
+
+      if (typeof mwRecordCountryCasualties === "function") {
+        mwRecordCountryCasualties(D, damage);
+      }
+
+      D.disrupt = Math.max(D.disrupt || 0, 1);
+// Create a temporary animated green impact zone.
+MW_BOMB_RADIATION_ZONES.push({
+  x: event.x,
+  y: event.y,
+  start: now + 1300,
+  end: now + 16000
+});
+
+if (MW_BOMB_RADIATION_ZONES.length > 25) {
+  MW_BOMB_RADIATION_ZONES.shift();
+}
+      addLog(
+        "💥 AIRSTRIKE HIT: " +
+        A.name + " → " + D.name +
+        " · " + event.chance + "% success chance" +
+        " · " +
+        (typeof mwFormatSoldiers === "function"
+          ? mwFormatSoldiers(damage)
+          : Math.round(damage * 1000).toLocaleString("en-US")) +
+        " soldiers affected"
+      );
+
+      if (typeof updateSideUI === "function") {
+        updateSideUI();
+      }
+    });
+
+    MW_BOMB_EVENTS = MW_BOMB_EVENTS.filter(function (event) {
+      return performance.now() <
+        event.start + event.duration + 1100;
+    });
+  }
+
+  // Draw the bomb falling from above the target.
+  function mwBombDrawFalling(event, progress) {
+    var startY = event.y - CELL * 18;
+
+    var endY = event.successful
+      ? event.y
+      : event.y - CELL * 4;
+
+    var x = event.x;
+    var y = startY + (endY - startY) * progress;
+
+    var size = 5 / Math.max(0.5, view.z);
+
+    // Falling trail.
+    ctx.beginPath();
+    ctx.moveTo(x, y - size * 3);
+    ctx.lineTo(x, y - size * 7);
+    ctx.lineWidth = 2 / Math.max(0.5, view.z);
+    ctx.strokeStyle = "rgba(255,190,90,0.8)";
+    ctx.stroke();
+
+    // Simple game marker.
+    ctx.beginPath();
+    ctx.arc(x, y, size, 0, Math.PI * 2);
+    ctx.fillStyle = "#26313d";
+    ctx.fill();
+
+    ctx.lineWidth = 1 / Math.max(0.5, view.z);
+    ctx.strokeStyle = "#fff0a8";
+    ctx.stroke();
+
+    // Small bright trail.
+    ctx.beginPath();
+    ctx.arc(x, y - size * 2, size * 0.45, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffd56b";
+    ctx.fill();
+
+    // Show the success percentage while falling.
+    ctx.font = (9 / Math.max(0.5, view.z)) + "px Arial";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(
+      event.chance + "%",
+      x,
+      y - size * 5
+    );
+  }
+
+  // Draw a large, non-graphic explosion effect.
+  function mwBombDrawExplosion(event, age) {
+    var progress = mwBombClamp(age / 950, 0, 1);
+    var x = event.x;
+    var y = event.successful
+      ? event.y
+      : event.y - CELL * 4;
+
+    var fade = 1 - progress;
+    var zoom = Math.max(0.5, view.z);
+
+    if (!event.successful) {
+      // Small interception ]flash.
+      ctx.beginPath();
+      ctx.arc(
+        x,
+        y,
+        (5 + progress * 10) / zoom,
+        0,
+        Math.PI * 2
+      );
+
+      ctx.lineWidth = 3 / zoom;
+      ctx.strokeStyle = "rgba(100,205,255," + fade + ")";
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(x, y, 3 / zoom, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(180,235,255," + fade + ")";
+      ctx.fill();
+
+      ctx.font = (10 / zoom) + "px Arial";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(170,225,255," + fade + ")";
+      ctx.fillText("INTERCEPTED", x, y - 16 / zoom);
+
+      return;
+    }
+
+    // Large expanding rings.
+    var radius = (8 + 38 * progress) * CELL;
+
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 5 / zoom;
+    ctx.strokeStyle = "rgba(255,155,55," + fade + ")";
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.65, 0, Math.PI * 2);
+    ctx.lineWidth = 3 / zoom;
+    ctx.strokeStyle = "rgba(255,225,125," + (fade * 0.9) + ")";
+    ctx.stroke();
+
+    // Bright center flash.
+    ctx.beginPath();
+    ctx.arc(
+      x,
+      y,
+      (4 + 10 * fade) * CELL,
+      0,
+      Math.PI * 2
+    );
+
+    ctx.fillStyle = "rgba(255,205,100," + (fade * 0.3) + ")";
+    ctx.fill();
+
+    ctx.font = (11 / zoom) + "px Arial";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,235,175," + fade + ")";
+    ctx.fillText("HIT " + event.chance + "%", x, y - radius - 8 / zoom);
+  }
+
+ 
+
+  // Draw animated green radiation-style game effects.
+  function mwBombDrawRadiationZones(now) {
+    MW_BOMB_RADIATION_ZONES =
+      MW_BOMB_RADIATION_ZONES.filter(function (z) {
+        return now < z.end;
+      });
+
+    MW_BOMB_RADIATION_ZONES.forEach(function (zone) {
+      if (now < zone.start) return;
+
+      var elapsed = now - zone.start;
+      var remaining = Math.min(1, (zone.end - now) / 1800);
+      var pulse = 0.5 + 0.5 * Math.sin(elapsed / 240);
+      var rotation = elapsed / 650;
+      var fade = Math.min(1, elapsed / 500) * remaining;
+
+      var x = zone.x;
+      var y = zone.y;
+      var radius = CELL * (4.5 + pulse * 0.6);
+
+      ctx.save();
+
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+
+      var gradient = ctx.createRadialGradient(
+        x, y, radius * 0.08,
+        x, y, radius
+      );
+
+      gradient.addColorStop(0, "rgba(80,255,100," + (0.28 * fade) + ")");
+      gradient.addColorStop(0.6, "rgba(35,210,80," + (0.19 * fade) + ")");
+      gradient.addColorStop(1, "rgba(20,130,60,0)");
+
+      ctx.fillStyle = gradient;
+      ctx.fill();
+
+      for (var i = 0; i < 3; i++) {
+        var ringProgress = (elapsed / 1700 + i / 3) % 1;
+        var ringRadius = CELL * (1.4 + ringProgress * 4.3);
+
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
+        ctx.lineWidth = (2.5 - ringProgress) / Math.max(0.5, view.z);
+        ctx.strokeStyle =
+          "rgba(100,255,115," +
+          ((1 - ringProgress) * 0.75 * fade) + ")";
+        ctx.stroke();
+      }
+
+      for (var j = 0; j < 12; j++) {
+        var angle = rotation + j * Math.PI * 2 / 12;
+        var distance = CELL * (2.1 + 1.1 * Math.sin(elapsed / 500 + j));
+        var px = x + Math.cos(angle) * distance;
+        var py = y + Math.sin(angle) * distance;
+
+        ctx.beginPath();
+        ctx.arc(
+          px, py,
+          (2 + pulse * 1.5) / Math.max(0.5, view.z),
+          0, Math.PI * 2
+        );
+
+        ctx.fillStyle = "rgba(160,255,145," + fade + ")";
+        ctx.shadowColor = "#43ff65";
+        ctx.shadowBlur = 9 / Math.max(0.5, view.z);
+        ctx.fill();
+      }
+
+      ctx.shadowBlur = 12 / Math.max(0.5, view.z);
+      ctx.shadowColor = "#38ff59";
+      ctx.font = "bold " + (22 / Math.max(0.5, view.z)) + "px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(180,255,160," + fade + ")";
+      ctx.fillText("☢", x, y);
+
+      ctx.font = "bold " + (9 / Math.max(0.5, view.z)) + "px Arial";
+      ctx.fillStyle = "rgba(190,255,180," + fade + ")";
+      ctx.fillText("HAZARD ZONE", x, y + CELL * 1.5);
+
+      ctx.restore();
+    });
+  }
+
+  // Draw all active bomb and impact effects.
+  function mwBombDrawEvents() {
+    var now = performance.now();
+
+    MW_BOMB_EVENTS = MW_BOMB_EVENTS.filter(function (event) {
+      return now < event.start + event.duration + 1800;
+    });
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    MW_BOMB_EVENTS.forEach(function (event) {
+      var elapsed = now - event.start;
+
+      if (elapsed < event.duration) {
+        var progress = mwBombClamp(
+          elapsed / event.duration,
+          0,
+          1
+        );
+
+        mwBombDrawFalling(event, progress);
+      } else {
+        mwBombDrawExplosion(
+          event,
+          elapsed - event.duration
+        );
+      }
+    });
+
+    // Draw green zones after the impact.
+    mwBombDrawRadiationZones(now);
+
+    ctx.restore();
+  }
+
+  // Connect to the existing simulation.
+  var MW_bombOriginalSimTick = simTick;
+
+  simTick = function () {
+    var result = MW_bombOriginalSimTick.apply(this, arguments);
+
+    if (phase === "war") {
+      if (!MW_BOMB_ACTIVE) {
+        MW_BOMB_EVENTS = [];
+
+        countries.forEach(function (c) {
+          c._mwBombLastTick = -99999;
+        });
+
+        MW_BOMB_ACTIVE = true;
+      }
+
+      mwBombTryLaunches();
+      mwBombResolveEvents();
+    }
+
+    return result;
+  };
+
+  // Connect to the existing renderer.
+  var MW_bombOriginalRender = render;
+
+  render = function () {
+    var result = MW_bombOriginalRender.apply(this, arguments);
+
+    if (
+      phase === "war" ||
+      MW_BOMB_EVENTS.length ||
+      MW_BOMB_RADIATION_ZONES.length
+    ) {
+      mwBombDrawEvents();
+    }
+
+    return result;
+  };
+
+  // Clear old effects when restarting.
+  var MW_bombOriginalReset = resetToSetup;
+
+  resetToSetup = function () {
+    var result = MW_bombOriginalReset.apply(this, arguments);
+    mwBombReset();
+    return result;
+  };
+
+  var startButton = rawEl("btnStart");
+
+  if (startButton) {
+    startButton.addEventListener("click", function () {
+      if (phase !== "war") {
+        mwBombReset();
+      }
+    }, true);
+  }
+
+  console.log("AIRSTRIKE + EXPLOSION + GREEN ZONES enabled.");
+
+})();
+
+/* =====================================================
+   WORLD CONQUEST — LIVE BATTLE GUIDE
+   Animated tutorial, map legend and event explanations
+   ===================================================== */
+
+
+(function () {
+  if (window.MW_LIVE_GUIDE_INSTALLED) return;
+  window.MW_LIVE_GUIDE_INSTALLED = true;
+
+  var guideStep = 0;
+  var guideSeen = false;
+  var guideToastTimer = null;
+  var guideLastEvents = Object.create(null);
+
+  var guideSlides = [
+    {
+      title: "⚔ FRONTLINE & ARMIES",
+      text:
+        "White flashing squares show the active frontline. " +
+        "The soldier numbers near countries show their current active army. " +
+        "The numbers can rise or fall during the battle.",
+      demo:
+        '<div class="mw-demo-front">' +
+          '<span></span><span></span><span></span><span></span>' +
+        '</div>'
+    },
+    {
+      title: "🟢 ALLIED SUPPORT",
+      text:
+        "Green dashed lines mean that an allied country is sending reinforcements. " +
+        "The moving green dot shows the support traveling between allied countries.",
+      demo:
+        '<div class="mw-demo-support">' +
+          '<span class="mw-demo-node"></span>' +
+          '<span class="mw-demo-route"></span>' +
+          '<span class="mw-demo-orb"></span>' +
+          '<span class="mw-demo-node"></span>' +
+        '</div>'
+    },
+    {
+      title: "💥 AIRSTRIKES",
+      text:
+        "A falling marker is an incoming airstrike. The percentage shows its game success chance. " +
+        "Orange expanding rings mean the strike hit. A blue flash marked INTERCEPTED means it was stopped.",
+      demo:
+        '<div class="mw-demo-bomb">' +
+          '<span class="mw-demo-bomb-icon">◆</span>' +
+          '<span class="mw-demo-bomb-trail"></span>' +
+          '<span class="mw-demo-bomb-ring"></span>' +
+        '</div>'
+    },
+    {
+      title: "🧱 STRATEGIC WALLS",
+      text:
+        "A country losing territory or soldiers can activate Defensive Mode. " +
+        "Blue walls are Level 1, yellow walls are Level 2, and red walls are Level 3. " +
+        "Walls reduce the chance of enemy territory advances.",
+      demo:
+        '<div class="mw-demo-walls">' +
+          '<span class="mw-wall-blue"></span>' +
+          '<span class="mw-wall-yellow"></span>' +
+          '<span class="mw-wall-red"></span>' +
+        '</div>'
+    },
+    {
+      title: "🚀 MISSILES & EVENT LOG",
+      text:
+        "Long curved trails show missile animations. " +
+        "The event log records important actions, victories, losses and reinforcements. " +
+        "You can replay this guide at any time.",
+      demo:
+        '<div class="mw-demo-rocket">' +
+          '<span class="mw-demo-rocket-trail"></span>' +
+          '<span class="mw-demo-rocket-icon">➤</span>' +
+        '</div>'
+    }
+  ];
+
+  /* ---------- STYLES ---------- */
+
+  var style = document.createElement("style");
+
+  style.textContent = `
+    #mwBattleGuideDock {
+      position:fixed;
+      z-index:90000;
+      right:12px;
+      bottom:12px;
+      width:min(310px,calc(100vw - 24px));
+      padding:13px;
+      color:#edf5ff;
+      background:rgba(8,19,33,.96);
+      border:1px solid rgba(105,165,210,.38);
+      border-radius:13px;
+      box-shadow:0 8px 30px rgba(0,0,0,.48);
+      font-family:Arial,sans-serif;
+      backdrop-filter:blur(8px);
+      display:none;
+    }
+
+    #mwBattleGuideHeader {
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:8px;
+      font-size:12px;
+      font-weight:900;
+      letter-spacing:1.4px;
+      color:#8bd2ff;
+      margin-bottom:9px;
+    }
+
+    #mwBattleGuideHeader button {
+      background:#21364c;
+      color:white;
+      border:1px solid #49647f;
+      border-radius:6px;
+      padding:5px 9px;
+      cursor:pointer;
+    }
+
+    .mw-guide-row {
+      display:flex;
+      align-items:flex-start;
+      gap:9px;
+      padding:7px 4px;
+      border-bottom:1px solid rgba(255,255,255,.07);
+      font-size:11px;
+      line-height:1.4;
+    }
+
+    .mw-guide-symbol {
+      flex:0 0 24px;
+      width:24px;
+      text-align:center;
+      font-size:16px;
+    }
+
+    .mw-guide-row b {
+      display:block;
+      color:#fff;
+      font-size:11px;
+    }
+
+    .mw-guide-row small {
+      display:block;
+      color:#a9bbcc;
+      font-size:10px;
+      margin-top:2px;
+    }
+
+    #mwGuideReplay {
+      width:100%;
+      margin-top:10px;
+      padding:9px;
+      color:white;
+      background:linear-gradient(135deg,#1875ad,#12456e);
+      border:1px solid #438fc1;
+      border-radius:8px;
+      cursor:pointer;
+      font-weight:900;
+      letter-spacing:1px;
+      font-size:10px;
+    }
+
+    #mwBattleGuideDock.mw-guide-collapsed #mwBattleGuideBody {
+      display:none;
+    }
+
+    #mwBattleToast {
+      position:fixed;
+      z-index:95000;
+      top:15px;
+      left:50%;
+      transform:translate(-50%,-18px);
+      opacity:0;
+      pointer-events:none;
+      width:min(390px,calc(100vw - 24px));
+      padding:13px 15px;
+      border:1px solid rgba(100,190,240,.45);
+      border-left:4px solid #55c7ff;
+      border-radius:11px;
+      background:rgba(7,19,32,.96);
+      color:white;
+      box-shadow:0 9px 30px rgba(0,0,0,.48);
+      font-family:Arial,sans-serif;
+      transition:opacity .25s,transform .25s;
+    }
+
+    #mwBattleToast.mw-toast-visible {
+      opacity:1;
+      transform:translate(-50%,0);
+    }
+
+    #mwBattleToast b {
+      display:block;
+      color:#9ce0ff;
+      font-size:12px;
+      letter-spacing:1px;
+      margin-bottom:5px;
+    }
+
+    #mwBattleToast span {
+      display:block;
+      color:#e0eaf3;
+      font-size:12px;
+      line-height:1.45;
+    }
+
+    #mwGuideIntro {
+      position:fixed;
+      inset:0;
+      z-index:100000;
+      display:none;
+      align-items:center;
+      justify-content:center;
+      padding:14px;
+      background:rgba(2,8,16,.82);
+      font-family:Arial,sans-serif;
+      backdrop-filter:blur(5px);
+    }
+
+    #mwGuideCard {
+      width:min(440px,95vw);
+      padding:23px;
+      color:#fff;
+      background:linear-gradient(145deg,#142a42,#071522);
+      border:1px solid rgba(105,190,245,.48);
+      border-radius:18px;
+      box-shadow:0 22px 70px rgba(0,0,0,.65);
+      animation:mwGuideAppear .35s ease;
+    }
+
+    @keyframes mwGuideAppear {
+      from { opacity:0; transform:translateY(18px) scale(.97); }
+      to { opacity:1; transform:translateY(0) scale(1); }
+    }
+
+    #mwGuideTitle {
+      font-size:18px;
+      font-weight:1000;
+      letter-spacing:1.6px;
+      color:#91dcff;
+      margin-bottom:12px;
+    }
+
+    #mwGuideText {
+      color:#c6d8e8;
+      font-size:13px;
+      line-height:1.65;
+      min-height:65px;
+    }
+
+    #mwGuideCounter {
+      margin-top:12px;
+      color:#86aecb;
+      font-size:10px;
+      letter-spacing:2px;
+      font-weight:900;
+    }
+
+    .mw-guide-demo {
+      height:95px;
+      margin:16px 0;
+      position:relative;
+      overflow:hidden;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      border:1px solid rgba(120,180,220,.2);
+      border-radius:11px;
+      background:rgba(2,12,23,.7);
+    }
+
+    .mw-demo-front {
+      display:flex;
+      gap:6px;
+      align-items:center;
+    }
+
+    .mw-demo-front span {
+      width:23px;
+      height:23px;
+      background:#b9efff;
+      border:2px solid white;
+      animation:mwFrontPulse .8s infinite alternate;
+    }
+
+    .mw-demo-front span:nth-child(even) {
+      animation-delay:.4s;
+    }
+
+    @keyframes mwFrontPulse {
+      from { opacity:.25; box-shadow:0 0 2px #fff; }
+      to { opacity:1; box-shadow:0 0 15px #a5eaff; }
+    }
+
+    .mw-demo-support {
+      width:80%;
+      display:flex;
+      align-items:center;
+      position:relative;
+    }
+
+    .mw-demo-node {
+      width:17px;
+      height:17px;
+      background:#44db91;
+      border:2px solid white;
+      border-radius:50%;
+      z-index:2;
+    }
+
+    .mw-demo-route {
+      flex:1;
+      border-top:3px dashed #42dc91;
+    }
+
+    .mw-demo-orb {
+      position:absolute;
+      left:0;
+      width:10px;
+      height:10px;
+      border-radius:50%;
+      background:#d5ffe7;
+      box-shadow:0 0 13px #43ff9a;
+      animation:mwAidMove 2s linear infinite;
+    }
+
+    @keyframes mwAidMove {
+      from { left:8px; }
+      to { left:calc(100% - 17px); }
+    }
+
+    .mw-demo-bomb {
+      position:relative;
+      width:100%;
+      height:100%;
+      display:flex;
+      justify-content:center;
+    }
+
+    .mw-demo-bomb-icon {
+      position:absolute;
+      top:5px;
+      color:#ffd36c;
+      font-size:22px;
+      animation:mwBombFall 1.2s ease-in infinite;
+    }
+
+    .mw-demo-bomb-trail {
+      position:absolute;
+      top:27px;
+      height:42px;
+      border-left:2px solid rgba(255,180,80,.7);
+    }
+
+    .mw-demo-bomb-ring {
+      position:absolute;
+      bottom:2px;
+      width:14px;
+      height:14px;
+      border:2px solid #ffad54;
+      border-radius:50%;
+      animation:mwBombRing 1.2s ease-out infinite;
+    }
+
+    @keyframes mwBombFall {
+      0% { transform:translateY(-2px); }
+      80%,100% { transform:translateY(55px); }
+    }
+
+    @keyframes mwBombRing {
+      0% { width:8px;height:8px;opacity:1; }
+      100% { width:70px;height:70px;opacity:0; }
+    }
+
+    .mw-demo-walls {
+      display:flex;
+      align-items:center;
+      gap:16px;
+    }
+
+    .mw-demo-walls span {
+      width:65px;
+      height:9px;
+      border:2px solid #fff;
+      border-radius:3px;
+      animation:mwWallPulse 1s infinite alternate;
+    }
+
+    .mw-wall-blue { background:#65d9ff; }
+    .mw-wall-yellow { background:#ffc65c; }
+    .mw-wall-red { background:#ff765d; }
+
+    @keyframes mwWallPulse {
+      from { opacity:.35; }
+      to { opacity:1; box-shadow:0 0 13px currentColor; }
+    }
+
+    .mw-demo-rocket {
+      position:relative;
+      width:80%;
+      height:30px;
+    }
+
+    .mw-demo-rocket-trail {
+      position:absolute;
+      left:0;
+      top:14px;
+      width:100%;
+      border-top:3px solid rgba(255,170,90,.7);
+      transform:rotate(-9deg);
+    }
+
+    .mw-demo-rocket-icon {
+      position:absolute;
+      right:0;
+      top:-3px;
+      font-size:26px;
+      color:#ffcc81;
+      animation:mwRocketMove 1.4s ease-in-out infinite alternate;
+    }
+
+    @keyframes mwRocketMove {
+      from { transform:translate(-60px,10px); }
+      to { transform:translate(0,-5px); }
+    }
+
+    #mwGuideButtons {
+      display:flex;
+    }
+
+    #mwGuideButtons button {
+      flex:1;
+      min-width:75px;
+      padding:10px 8px;
+      border-radius:8px;
+      border:1px solid #496d89;
+      background:#203b55;
+      color:white;
+      font-weight:900;
+      cursor:pointer;
+      font-size:10px;
+    }
+
+    #mwGuideNext {
+      background:linear-gradient(135deg,#168bcb,#12527e)!important;
+    }
+
+    @media(max-width:600px) {
+      #mwBattleGuideDock {
+        right:6px;
+        bottom:6px;
+        width:min(265px,calc(100vw - 12px));
+        padding:9px;
+      }
+
+      .mw-guide-row {
+        padding:5px 2px;
+      }
+
+      #mwGuideCard {
+        padding:17px;
+      }
+
+      #mwGuideTitle {
+        font-size:15px;
+      }
+    }
+  `;
+
+  document.head.appendChild(style);
+
+  /* ---------- BATTLE GUIDE PANEL ---------- */
+
+  var dock = document.createElement("div");
+  dock.id = "mwBattleGuideDock";
+
+  dock.innerHTML = `
+    <div id="mwBattleGuideHeader">
+      <span>📘 LIVE BATTLE GUIDE</span>
+      <button id="mwGuideCollapse" type="button">−</button>
+    </div>
+
+    <div id="mwBattleGuideBody">
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol">⬜</span>
+        <div>
+          <b>Flashing white squares</b>
+          <small>Active frontline positions.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol" style="color:#42dc91">🟢</span>
+        <div>
+          <b>Green dashed lines</b>
+          <small>Allied reinforcements traveling between countries.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol">🧱</span>
+        <div>
+          <b>Colored strategic walls</b>
+          <small>Blue = Level 1 · Yellow = Level 2 · Red = Level 3.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol">⬇️</span>
+        <div>
+          <b>Falling bomb + percentage</b>
+          <small>Incoming airstrike and its game success chance.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol" style="color:#ffad54">🟠</span>
+        <div>
+          <b>Orange expanding rings</b>
+          <small>Airstrike successfully hit its target.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol" style="color:#72d8ff">🔵</span>
+        <div>
+          <b>Blue flash</b>
+          <small>Airstrike intercepted. No successful hit.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol">🚀</span>
+        <div>
+          <b>Curved rocket trail</b>
+          <small>Missile animation, separate from airstrikes.</small>
+        </div>
+      </div>
+
+      <div class="mw-guide-row">
+        <span class="mw-guide-symbol">⚔️</span>
+        <div>
+          <b>Army numbers near the front</b>
+          <small>Current active soldiers, not reserve soldiers.</small>
+        </div>
+      </div>
+
+      <button id="mwGuideReplay" type="button">
+        ▶ REPLAY BATTLE GUIDE
+      </button>
+    </div>
+  `;
+
+  document.body.appendChild(dock);
+
+  var toast = document.createElement("div");
+  toast.id = "mwBattleToast";
+  toast.innerHTML = "<b></b><span></span>";
+  document.body.appendChild(toast);
+
+  /* ---------- INTRO TUTORIAL ---------- */
+
+  var intro = document.createElement("div");
+  intro.id = "mwGuideIntro";
+
+  intro.innerHTML = `
+    <div id="mwGuideCard">
+      <div id="mwGuideTitle"></div>
+      <div id="mwGuideText"></div>
+      <div class="mw-guide-demo" id="mwGuideDemo"></div>
+      <div id="mwGuideCounter"></div>
+
+      <div id="mwGuideButtons">
+        <button id="mwGuideSkip" type="button">SKIP</button>
+        <button id="mwGuideBack" type="button">BACK</button>
+        <button id="mwGuideNext" type="button">NEXT →</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(intro);
+
+  var titleEl = document.getElementById("mwGuideTitle");
+  var textEl = document.getElementById("mwGuideText");
+  var demoEl = document.getElementById("mwGuideDemo");
+  var counterEl = document.getElementById("mwGuideCounter");
+  var backBtn = document.getElementById("mwGuideBack");
+  var nextBtn = document.getElementById("mwGuideNext");
+
+  function guideOpenStep(index) {
+    guideStep = Math.max(
+      0,
+      Math.min(guideSlides.length - 1, index)
+    );
+
+    var slide = guideSlides[guideStep];
+
+    titleEl.textContent = slide.title;
+    textEl.textContent = slide.text;
+    demoEl.innerHTML = slide.demo;
+
+    counterEl.textContent =
+      "BATTLE GUIDE · " +
+      (guideStep + 1) +
+      " / " +
+      guideSlides.length;
+
+    backBtn.style.display = guideStep === 0 ? "none" : "";
+    nextBtn.textContent =
+      guideStep === guideSlides.length - 1
+        ? "FINISH ✓"
+        : "NEXT →";
+
+    intro.style.display = "flex";
+  }
+
+  function guideClose() {
+    intro.style.display = "none";
+
+    try {
+      localStorage.setItem("mw_battle_guide_seen_v1", "yes");
+    } catch (e) {}
+  }
+
+  function guideReplay() {
+    guideOpenStep(0);
+  }
+
+  backBtn.addEventListener("click", function () {
+    guideOpenStep(guideStep - 1);
+  });
+
+  nextBtn.addEventListener("click", function () {
+    if (guideStep >= guideSlides.length - 1) {
+      guideClose();
+    } else {
+      guideOpenStep(guideStep + 1);
+    }
+  });
+
+  document.getElementById("mwGuideSkip").addEventListener(
+    "click",
+    guideClose
+  );
+
+  document.getElementById("mwGuideReplay").addEventListener(
+    "click",
+    guideReplay
+  );
+
+  document.getElementById("mwGuideCollapse").addEventListener(
+    "click",
+    function () {
+      dock.classList.toggle("mw-guide-collapsed");
+
+      this.textContent =
+        dock.classList.contains("mw-guide-collapsed")
+          ? "+"
+          : "−";
+    }
+  );
+
+  /* ---------- AUTOMATIC EVENT EXPLANATIONS ---------- */
+
+  function guideNotify(title, message, key) {
+    var now = Date.now();
+    key = key || title;
+
+    // Avoid repeating the same explanation too frequently.
+    if (
+      guideLastEvents[key] &&
+      now - guideLastEvents[key] < 2500
+    ) return;
+
+    guideLastEvents[key] = now;
+
+    var b = toast.querySelector("b");
+    var s = toast.querySelector("span");
+
+    b.textContent = title;
+    s.textContent = message;
+
+    toast.classList.remove("mw-toast-visible");
+
+    void toast.offsetWidth;
+
+    toast.classList.add("mw-toast-visible");
+
+    if (guideToastTimer) {
+      clearTimeout(guideToastTimer);
+    }
+
+    guideToastTimer = setTimeout(function () {
+      toast.classList.remove("mw-toast-visible");
+    }, 3900);
+  }
+
+  function guideExplainLog(message) {
+    if (typeof message !== "string") return;
+
+    var m = message.toLowerCase();
+
+    if (m.indexOf("entered defensive mode") !== -1) {
+      guideNotify(
+        "🛡 DEFENSIVE MODE ACTIVATED",
+        "This country is losing soldiers or territory. Its AI has started building strategic walls.",
+        "defense"
+      );
+
+    } else if (m.indexOf("strategic wall stopped") !== -1) {
+      guideNotify(
+        "🧱 WALL HELD!",
+        "The defensive wall stopped an enemy advance. Its strength can decrease after repeated attacks.",
+        "wallheld"
+      );
+
+    } else if (m.indexOf("strengthened its defensive lines") !== -1) {
+      guideNotify(
+        "🧱 DEFENSE UPGRADED",
+        "The country has suffered heavier losses. Its strategic walls have reached a higher defense level.",
+        "wallupgrade"
+      );
+
+    } else if (m.indexOf("airstrike hit:") !== -1) {
+      guideNotify(
+        "💥 AIRSTRIKE HIT",
+        "The orange expanding rings show a successful hit. The target's active army has been reduced.",
+        "bombhit"
+      );
+
+    } else if (m.indexOf("intercepted an airstrike") !== -1) {
+      guideNotify(
+        "🔵 AIRSTRIKE INTERCEPTED",
+        "The blue flash means the airstrike was stopped before a successful hit.",
+        "bombintercept"
+      );
+
+    } else if (m.indexOf("airstrike missed") !== -1) {
+      guideNotify(
+        "💨 AIRSTRIKE MISSED",
+        "The original target changed ownership before impact, so the strike had no effect.",
+        "bombmiss"
+      );
+
+    } else if (
+      m.indexOf("air cover to") !== -1 &&
+      m.indexOf("sent") !== -1
+    ) {
+      guideNotify(
+        "🟢 ALLIED REINFORCEMENTS",
+        "An allied country is sending soldiers and support. Follow the green dashed line and moving dot on the map.",
+        "allysupport"
+      );
+
+    } else if (m.indexOf("joint offensive") !== -1) {
+      guideNotify(
+        "⚔ ALLIED OFFENSIVE",
+        "Several countries on the same side are attacking a shared enemy front.",
+        "joint"
+      );
+
+    } else if (
+      m.indexOf("fired") !== -1 &&
+      m.indexOf("missiles") !== -1
+    ) {
+      guideNotify(
+        "🚀 MISSILE LAUNCH",
+        "Follow the curved rocket trail. This is a missile animation, not the falling airstrike marker.",
+        "missile"
+      );
+
+    } else if (m.indexOf("was eliminated by") !== -1) {
+      guideNotify(
+        "🏳 COUNTRY ELIMINATED",
+        "This country has lost all of its map territory and can no longer fight.",
+        "eliminated"
+      );
+
+    } else if (m.indexOf("mobilized") !== -1 &&
+               m.indexOf("reserve soldiers") !== -1) {
+      guideNotify(
+        "🪖 RESERVES MOBILIZED",
+        "The country is moving reserve soldiers into its active army to reinforce its strength.",
+        "reserve"
+      );
+    }
+  }
+
+  var originalGuideAddLog = addLog;
+
+  addLog = function (message) {
+    var result = originalGuideAddLog.apply(this, arguments);
+
+    guideExplainLog(message);
+
+    return result;
+  };
+
+  /* ---------- LABEL GREEN ALLIED ROUTES ON THE MAP ---------- */
+
+  function guideDrawAllyLabels() {
+    if (phase !== "war" || !arcs || !arcs.length) return;
+    if (view.z < 1.15) return;
+
+    var now = performance.now();
+    var drawn = 0;
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "bold " +
+      (9 / Math.max(.5, view.z)) +
+      "px Arial";
+
+    for (var n = arcs.length - 1; n >= 0 && drawn < 2; n--) {
+      var arc = arcs[n];
+
+      if (now - arc.t > 1150) continue;
+
+      var A = countries[arc.a];
+      var B = countries[arc.b];
+
+      if (!A || !B || A.cells <= 0 || B.cells <= 0) continue;
+
+      var x1 = (A.sx / A.cells + .5) * CELL;
+      var y1 = (A.sy / A.cells + .5) * CELL;
+
+      var x2 = (B.sx / B.cells + .5) * CELL;
+      var y2 = (B.sy / B.cells + .5) * CELL;
+
+      var dx = x2 - x1;
+      var dy = y2 - y1;
+
+      var mx = (x1 + x2) / 2;
+      var my = (y1 + y2) / 2 -
+        Math.sqrt(dx * dx + dy * dy) * .25;
+
+      ctx.fillStyle = "rgba(3,45,30,.92)";
+
+      var width = 82 / Math.max(.5, view.z);
+      var height = 15 / Math.max(.5, view.z);
+
+      ctx.fillRect(
+        mx - width / 2,
+        my - height / 2,
+        width,
+        height
+      );
+
+      ctx.fillStyle = "#8affbd";
+      ctx.fillText("ALLY SUPPORT", mx, my);
+
+      drawn++;
+    }
+
+    ctx.restore();
+  }
+
+  var originalGuideRender = render;
+
+  render = function () {
+    var result = originalGuideRender.apply(this, arguments);
+
+    guideDrawAllyLabels();
+
+    return result;
+  };
+
+  /* ---------- SHOW GUIDE WHEN WAR BEGINS ---------- */
+
+  try {
+    guideSeen =
+      localStorage.getItem("mw_battle_guide_seen_v1") === "yes";
+  } catch (e) {
+    guideSeen = false;
+  }
+
+  var guideIntroStarted = false;
+
+  function guideUpdateVisibility() {
+    dock.style.display =
+      phase === "war" || phase === "over"
+        ? "block"
+        : "none";
+  }
+
+  var originalGuideSimTick = simTick;
+
+  simTick = function () {
+    var result = originalGuideSimTick.apply(this, arguments);
+
+    guideUpdateVisibility();
+
+    if (
+      phase === "war" &&
+      !guideSeen &&
+      !guideIntroStarted
+    ) {
+      guideIntroStarted = true;
+
+      setTimeout(function () {
+        if (phase === "war") {
+          guideOpenStep(0);
+        }
+      }, 500);
+    }
+
+    return result;
+  };
+
+  // Make the guide available after loading the game too.
+  guideUpdateVisibility();
+
+  console.log(
+    "LIVE BATTLE GUIDE installed: tutorial, map legend and event explanations."
+  );
+})();
+
+/* =====================================================
+   WORLD CONQUEST — SILO + GREEN ROCKET TRAIL VISUALS
+   Arcade-style visual effects only.
+   ===================================================== */
+
+(function () {
+  if (window.MW_SILO_VISUALS_INSTALLED) return;
+  window.MW_SILO_VISUALS_INSTALLED = true;
+
+  if (
+    typeof rockets === "undefined" ||
+    typeof launchRocket !== "function" ||
+    typeof msPoint !== "function"
+  ) {
+    console.error("Silo visuals: required functions missing.");
+    return;
+  }
+
+  var siloAnchors = [];
+  var siloLaunchEvents = [];
+  var activeLaunchCountry = -1;
+  var lastLaunchTick = {};
+  var previousWarPhase = false;
+
+  /* ---------- FIND COUNTRY SILO POSITIONS ---------- */
+
+  function rebuildSiloAnchors() {
+    siloAnchors = new Array(countries.length).fill(-1);
+
+    var bestDistance = new Float64Array(countries.length);
+    bestDistance.fill(Infinity);
+
+    var centers = countries.map(function (c) {
+      return {
+        x: c.sx / Math.max(1, c.cells),
+        y: c.sy / Math.max(1, c.cells)
+      };
+    });
+
+    // Find a real land cell close to each country's center.
+    for (var n = 0; n < landList.length; n++) {
+      var cell = landList[n];
+      var k = owner[cell];
+
+      if (k < 0 || k >= countries.length) continue;
+
+      var r = (cell / COLS) | 0;
+      var col = cell - r * COLS;
+
+      var dx = col - centers[k].x;
+      var dy = r - centers[k].y;
+      var dist = dx * dx + dy * dy;
+
+      if (dist < bestDistance[k]) {
+        bestDistance[k] = dist;
+        siloAnchors[k] = cell;
+      }
+    }
+  }
+
+  /* ---------- CONNECT MAP BUILDERS ---------- */
+
+  if (typeof buildWorld === "function") {
+    var oldSiloBuildWorld = buildWorld;
+
+    buildWorld = function () {
+      var result = oldSiloBuildWorld.apply(this, arguments);
+      rebuildSiloAnchors();
+      return result;
+    };
+  }
+
+  if (typeof mwBuildHistoricalWorld === "function") {
+    var oldSiloHistoricalBuilder = mwBuildHistoricalWorld;
+
+    mwBuildHistoricalWorld = function () {
+      var result = oldSiloHistoricalBuilder.apply(this, arguments);
+      rebuildSiloAnchors();
+      return result;
+    };
+  }
+
+  /* ---------- COUNTRY SILO ICON ---------- */
+
+  function drawSiloIcon(x, y, country, zoom) {
+    var size = CELL * 0.8;
+    var scale = Math.max(0.65, Math.min(1.4, zoom));
+
+    // Soft green glow.
+    ctx.save();
+
+    ctx.shadowColor = "#35ff99";
+    ctx.shadowBlur = 15 / scale;
+
+    ctx.beginPath();
+    ctx.arc(x, y, size * 0.75, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(25,210,105,0.15)";
+    ctx.fill();
+
+    ctx.restore();
+
+    // Abstract launch facility marker.
+    ctx.save();
+
+    ctx.fillStyle = "#092c24";
+    ctx.strokeStyle = "#60ffa9";
+    ctx.lineWidth = 1.8 / scale;
+
+    ctx.beginPath();
+    ctx.roundRect(
+      x - size * 0.45,
+      y - size * 0.25,
+      size * 0.9,
+      size * 0.7,
+      3 / scale
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    // Center light.
+    ctx.beginPath();
+    ctx.arc(
+      x,
+      y - size * 0.05,
+      size * 0.13,
+      0,
+      Math.PI * 2
+    );
+
+    ctx.fillStyle = "#baffd5";
+    ctx.fill();
+
+    ctx.shadowColor = "#45ff9f";
+    ctx.shadowBlur = 9 / scale;
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Label only when zoomed in.
+    if (zoom >= 1.6) {
+      ctx.save();
+
+      ctx.font = "bold " + (8 / scale) + "px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+
+      ctx.lineWidth = 3 / scale;
+      ctx.strokeStyle = "rgba(0,0,0,0.9)";
+      ctx.strokeText("SILO", x, y - size * 0.4);
+
+      ctx.fillStyle = "#8dffbd";
+      ctx.fillText("SILO", x, y - size * 0.4);
+
+      ctx.restore();
+    }
+  }
+
+  function drawAllSilos() {
+    if (phase !== "war") return;
+
+    if (
+      typeof MW_MEDIEVAL_ACTIVE !== "undefined" &&
+      MW_MEDIEVAL_ACTIVE
+    ) return;
+
+    if (siloAnchors.length !== countries.length) {
+      rebuildSiloAnchors();
+    }
+
+    var zoom = view.z;
+
+    ctx.save();
+    ctx.setTransform(
+      zoom, 0, 0, zoom,
+      view.x, view.y
+    );
+
+    for (var k = 0; k < countries.length; k++) {
+      var c = countries[k];
+      var cell = siloAnchors[k];
+
+      if (
+        !c.alive ||
+        c.side <= 0 ||
+        (c.msl0 || 0) <= 0 ||
+        cell < 0 ||
+        owner[cell] !== k
+      ) continue;
+
+      var r = (cell / COLS) | 0;
+      var col = cell - r * COLS;
+
+      drawSiloIcon(
+        (col + 0.5) * CELL,
+        (r + 0.5) * CELL,
+        c,
+        zoom
+      );
+    }
+
+    ctx.restore();
+  }
+
+  /* ---------- CAPTURE WHICH COUNTRY IS LAUNCHING ---------- */
+
+  function wrapLaunchOwner(functionName) {
+    var oldFunction = window[functionName];
+
+    if (typeof oldFunction !== "function") return;
+
+    window[functionName] = function (k) {
+      var previous = activeLaunchCountry;
+      activeLaunchCountry = k;
+
+      try {
+        return oldFunction.apply(this, arguments);
+      } finally {
+        activeLaunchCountry = previous;
+      }
+    };
+  }
+
+  wrapLaunchOwner("fireSalvo");
+  wrapLaunchOwner("missileShip");
+
+  /* ---------- ADD SILO ORIGIN TO EXISTING ROCKET ---------- */
+
+  var oldLaunchRocket = launchRocket;
+
+  launchRocket = function (
+    src,
+    target,
+    jitter,
+    intercepted,
+    side,
+    delay,
+    duration
+  ) {
+    if (siloAnchors.length !== countries.length) {
+      rebuildSiloAnchors();
+    }
+
+    var result = oldLaunchRocket.apply(this, arguments);
+
+    var missile = rockets[rockets.length - 1];
+
+    if (!missile) return result;
+
+    var k = activeLaunchCountry;
+
+    if (
+      k >= 0 &&
+      countries[k] &&
+      siloAnchors[k] >= 0
+    ) {
+      var cell = siloAnchors[k];
+      var r = (cell / COLS) | 0;
+      var col = cell - r * COLS;
+
+      // This changes only the displayed flight origin.
+      missile.x1 = (col + 0.5) * CELL;
+      missile.y1 = (r + 0.5) * CELL;
+
+      missile._mwSiloCountry = k;
+
+      // One launch glow per country per simulation tick.
+      var launchKey = k + ":" + tickCount;
+
+      if (lastLaunchTick[launchKey] !== true) {
+        lastLaunchTick[launchKey] = true;
+
+        siloLaunchEvents.push({
+          x: missile.x1,
+          y: missile.y1,
+          side: side,
+          start: performance.now(),
+          duration: 950
+        });
+      }
+    }
+
+    return result;
+  };
+
+  /* ---------- DRAW LAUNCH GLOW ---------- */
+
+  function drawSiloLaunchEffects(now) {
+    siloLaunchEvents = siloLaunchEvents.filter(function (event) {
+      return now - event.start < event.duration;
+    });
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    siloLaunchEvents.forEach(function (event) {
+      var p = Math.max(
+        0,
+        Math.min(1, (now - event.start) / event.duration)
+      );
+
+      var alpha = 1 - p;
+      var radius = CELL * (0.5 + p * 2.3);
+
+      // Expanding launch ring.
+      ctx.beginPath();
+      ctx.arc(event.x, event.y, radius, 0, Math.PI * 2);
+      ctx.lineWidth = 3 / view.z;
+      ctx.strokeStyle =
+        "rgba(75,255,165," + alpha + ")";
+      ctx.stroke();
+
+      // Vertical light column, purely decorative.
+      ctx.beginPath();
+      ctx.moveTo(event.x, event.y);
+      ctx.lineTo(
+        event.x,
+        event.y - CELL * (1.5 + p * 2)
+      );
+
+      ctx.lineWidth = 2 / view.z;
+      ctx.strokeStyle =
+        "rgba(125,255,190," + (alpha * 0.65) + ")";
+      ctx.stroke();
+
+      // Small flash at the facility.
+      ctx.beginPath();
+      ctx.arc(
+        event.x,
+        event.y,
+        (4 + 8 * alpha) / view.z,
+        0,
+        Math.PI * 2
+      );
+
+      ctx.fillStyle =
+        "rgba(190,255,220," + alpha + ")";
+      ctx.fill();
+    });
+
+    ctx.restore();
+  }
+
+  /* ---------- GREEN ROCKET TRAIL ---------- */
+
+  function drawGreenRocketTrail(missile, now) {
+    if (!missile || !missile.dur) return;
+
+    var progress = (now - missile.t0) / missile.dur;
+
+    if (progress < 0) return;
+
+    var maxProgress = missile.ic
+      ? Math.min(progress, 0.62)
+      : Math.min(progress, 1);
+
+    var start = Math.max(0, maxProgress - 0.28);
+
+    if (maxProgress <= start) return;
+
+    ctx.save();
+
+    // Green luminous trail.
+    ctx.beginPath();
+
+    var points = 15;
+
+    for (var n = 0; n <= points; n++) {
+      var u = start +
+        (maxProgress - start) * (n / points);
+
+      var point = msPoint(missile, u);
+
+      if (n === 0) {
+        ctx.moveTo(point.x, point.y);
+      } else {
+        ctx.lineTo(point.x, point.y);
+      }
+    }
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    ctx.shadowColor = "#39ff91";
+    ctx.shadowBlur = 14 / view.z;
+
+    ctx.strokeStyle = "rgba(50,255,135,0.85)";
+    ctx.lineWidth = 4 / view.z;
+    ctx.stroke();
+
+    // Bright inner line.
+    ctx.shadowBlur = 5 / view.z;
+    ctx.strokeStyle = "rgba(190,255,215,0.95)";
+    ctx.lineWidth = 1.4 / view.z;
+    ctx.stroke();
+
+    // Moving green particles behind the rocket.
+    for (var q = 1; q <= 5; q++) {
+      var u2 = maxProgress - q * 0.035;
+
+      if (u2 < 0) continue;
+
+      var particle = msPoint(missile, u2);
+      var alpha = 1 - q / 6;
+
+      ctx.beginPath();
+
+      ctx.arc(
+        particle.x,
+        particle.y,
+        (2.8 - q * 0.3) / view.z,
+        0,
+        Math.PI * 2
+      );
+
+      ctx.fillStyle =
+        "rgba(95,255,165," + alpha + ")";
+      ctx.fill();
+    }
+
+    // Rocket head.
+    var head = msPoint(missile, maxProgress);
+
+    ctx.beginPath();
+    ctx.arc(
+      head.x,
+      head.y,
+      4 / view.z,
+      0,
+      Math.PI * 2
+    );
+
+    ctx.fillStyle = "#e0ffe9";
+    ctx.shadowColor = "#46ffa0";
+    ctx.shadowBlur = 15 / view.z;
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  /* ---------- DRAW ALL ROCKET TRAILS ---------- */
+
+  function drawAllRocketTrails() {
+    if (phase !== "war" || !rockets.length) return;
+
+    var now = performance.now();
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    rockets.forEach(function (missile) {
+      drawGreenRocketTrail(missile, now);
+    });
+
+    ctx.restore();
+  }
+
+  /* ---------- DRAW EVERYTHING ON TOP OF THE MAP ---------- */
+
+  var oldRender = render;
+
+  render = function () {
+    var result = oldRender.apply(this, arguments);
+
+    if (phase === "war") {
+      drawAllSilos();
+      drawSiloLaunchEffects(performance.now());
+      drawAllRocketTrails();
+    }
+
+    return result;
+  };
+
+  /* ---------- RESET VISUAL EVENTS ---------- */
+
+  var oldReset = resetToSetup;
+
+  resetToSetup = function () {
+    var result = oldReset.apply(this, arguments);
+
+    siloLaunchEvents = [];
+    lastLaunchTick = {};
+    rebuildSiloAnchors();
+
+    return result;
+  };
+
+  // Initial map setup.
+  if (landList.length) {
+    rebuildSiloAnchors();
+  }
+
+  console.log(
+    "SILO ICONS + GREEN ROCKET TRAILS + LAUNCH ANIMATIONS enabled."
+  );
+})();
+
+function drawSiloIcon(x, y, country, zoom) {
+  var size = CELL * 0.72;
+  var t = performance.now() / 1000;
+  var pulse = 0.5 + 0.5 * Math.sin(t * 3.2);
+  var rotation = t * 0.9;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Ground shadow.
+  ctx.beginPath();
+  ctx.ellipse(
+    0, size * 0.18,
+    size * 1.05, size * 0.43,
+    0, 0, Math.PI * 2
+  );
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fill();
+
+  // Glowing energy platform.
+  ctx.save();
+  ctx.shadowColor = "#38ff9b";
+  ctx.shadowBlur = size * (0.35 + pulse * 0.35);
+
+  ctx.beginPath();
+  ctx.ellipse(
+    0, 0,
+    size, size * 0.48,
+    0, 0, Math.PI * 2
+  );
+  ctx.fillStyle = "#073d30";
+  ctx.fill();
+
+  ctx.lineWidth = Math.max(0.7, size * 0.09);
+  ctx.strokeStyle = "#45ffa7";
+  ctx.stroke();
+  ctx.restore();
+
+  // Outer animated rings.
+  ctx.save();
+  ctx.rotate(rotation);
+
+  for (var i = 0; i < 2; i++) {
+    ctx.beginPath();
+    ctx.ellipse(
+      0, 0,
+      size * (1.12 + i * 0.12),
+      size * (0.51 + i * 0.08),
+      0, i * Math.PI, i * Math.PI + Math.PI * 1.35
+    );
+
+    ctx.strokeStyle = i === 0
+      ? "rgba(115,255,190,0.95)"
+      : "rgba(50,210,145,0.55)";
+
+    ctx.lineWidth = Math.max(0.7, size * 0.045);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+
+  // Central futuristic launch structure.
+  ctx.save();
+
+  ctx.shadowColor = "#42ffae";
+  ctx.shadowBlur = size * (0.35 + pulse * 0.45);
+
+  var body = ctx.createLinearGradient(
+    0, -size * 1.35,
+    0, size * 0.25
+  );
+
+  body.addColorStop(0, "#c4ffe0");
+  body.addColorStop(0.25, "#43df9c");
+  body.addColorStop(0.7, "#087958");
+  body.addColorStop(1, "#063b35");
+
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 1.4);
+  ctx.lineTo(size * 0.48, -size * 0.72);
+  ctx.lineTo(size * 0.34, size * 0.12);
+  ctx.lineTo(-size * 0.34, size * 0.12);
+  ctx.lineTo(-size * 0.48, -size * 0.72);
+  ctx.closePath();
+
+  ctx.fillStyle = body;
+  ctx.fill();
+
+  ctx.lineWidth = Math.max(0.7, size * 0.06);
+  ctx.strokeStyle = "#c2ffe0";
+  ctx.stroke();
+
+  // Bright central energy line.
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 1.05);
+  ctx.lineTo(0, size * 0.02);
+  ctx.strokeStyle = "#e2fff0";
+  ctx.lineWidth = Math.max(0.8, size * 0.09);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Small pulsing light above the structure.
+  ctx.save();
+
+  ctx.globalAlpha = 0.45 + pulse * 0.55;
+  ctx.shadowColor = "#8affc1";
+  ctx.shadowBlur = size * 0.65;
+
+  ctx.beginPath();
+  ctx.arc(
+    0,
+    -size * 1.42,
+    size * (0.09 + pulse * 0.045),
+    0,
+    Math.PI * 2
+  );
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.restore();
+
+  // Three animated orbiting energy particles.
+  for (var j = 0; j < 3; j++) {
+    var angle = rotation * (j % 2 ? -1 : 1) +
+      j * Math.PI * 2 / 3;
+
+    var px = Math.cos(angle) * size * 0.83;
+    var py = Math.sin(angle) * size * 0.37;
+
+    ctx.save();
+    ctx.shadowColor = "#48ffad";
+    ctx.shadowBlur = size * 0.4;
+
+    ctx.beginPath();
+    ctx.arc(
+      px, py,
+      size * 0.075,
+      0,
+      Math.PI * 2
+    );
+
+    ctx.fillStyle = "#caffdf";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/* =====================================================
+   WORLD CONQUEST — SANDBOX: METEOR SHOWER
+   Population loss + black craters + screen shake
+   ===================================================== */
+
+(function () {
+  if (window.MW_METEOR_SANDBOX_INSTALLED) return;
+  window.MW_METEOR_SANDBOX_INSTALLED = true;
+
+  if (
+    typeof countries === "undefined" ||
+    typeof landList === "undefined" ||
+    typeof render !== "function" ||
+    typeof resetToSetup !== "function"
+  ) {
+    console.error("Meteor Sandbox: game systems missing.");
+    return;
+  }
+
+  var meteorEvents = [];
+  var meteorCraters = [];
+  var showerActive = false;
+  var meteorsRemaining = 0;
+  var nextMeteorAt = 0;
+  var shakeUntil = 0;
+  var shakePower = 0;
+  var nextCraterId = 1;
+  var statusEl = null;
+
+  function meteorLog(message) {
+    if (typeof addLog === "function") addLog(message);
+  }
+
+  // Select a random country and a real land cell.
+  function pickMeteorTarget() {
+    if (!landList.length) return null;
+
+    for (var tries = 0; tries < 80; tries++) {
+      var cell = landList[
+        Math.floor(Math.random() * landList.length)
+      ];
+
+      var countryIndex = owner[cell];
+      var country = countries[countryIndex];
+
+      if (country && country.alive !== false && country.pop > 0) {
+        var row = (cell / COLS) | 0;
+        var col = cell - row * COLS;
+
+        return {
+          countryIndex: countryIndex,
+          country: country,
+          x: (col + 0.5) * CELL,
+          y: (row + 0.5) * CELL
+        };
+      }
+    }
+
+    return null;
+  }
+
+  // The strongest air defense receives 100% interception chance.
+  function meteorDefenseChance(country) {
+    var score = Math.max(0, Number(country.adef) || 0);
+    var best = 0;
+
+    countries.forEach(function (c) {
+      best = Math.max(best, Number(c.adef) || 0);
+    });
+
+    if (best <= 0) return 18;
+
+    return Math.max(
+      18,
+      Math.min(100, 18 + 82 * score / best)
+    );
+  }
+
+  function spawnMeteor(now) {
+    var target = pickMeteorTarget();
+    if (!target) return false;
+
+    var chance = meteorDefenseChance(target.country);
+    var intercepted = Math.random() * 100 < chance;
+
+    var startX = target.x + (Math.random() - 0.5) * CELL * 9;
+    var startY = target.y - CELL * (13 + Math.random() * 7);
+
+    meteorEvents.push({
+      x: target.x,
+      y: target.y,
+      startX: startX,
+      startY: startY,
+
+      endX: intercepted
+        ? target.x + (Math.random() - 0.5) * CELL * 8
+        : target.x,
+
+      endY: intercepted
+        ? target.y - CELL * (2.3 + Math.random() * 2)
+        : target.y,
+
+      start: now,
+      duration: 1050 + Math.random() * 250,
+
+      countryIndex: target.countryIndex,
+      countryName: target.country.name,
+
+      defenseChance: Math.round(chance),
+      intercepted: intercepted,
+      resolved: false,
+      impactAt: 0,
+      seed: nextCraterId++
+    });
+
+    return true;
+  }
+
+  // Resolve a meteor when its animation reaches the destination.
+  function resolveMeteor(event, now) {
+    if (event.resolved) return;
+
+    event.resolved = true;
+    event.impactAt = now;
+
+    if (event.intercepted) {
+      meteorLog(
+        "🛡 METEOR DEFLECTED near " +
+        event.countryName +
+        " · Air Defense " +
+        event.defenseChance +
+        "%"
+      );
+      return;
+    }
+
+    var country = countries[event.countryIndex];
+
+    if (!country || !(Number(country.pop) > 0)) return;
+
+    // Population is stored in millions.
+    var lossRate = 0.001 + Math.random() * 0.0025;
+    var lost = Number(country.pop) * lossRate;
+
+    country.pop = Math.max(0.001, Number(country.pop) - lost);
+
+    country.gdppc =
+      Number(country.gdp || 0) /
+      Math.max(0.001, country.pop) * 1000;
+
+    event.peopleLost = Math.max(
+      1,
+      Math.round(lost * 1000000)
+    );
+
+    // Leave a permanent black crater.
+    meteorCraters.push({
+      x: event.x,
+      y: event.y,
+      radius: CELL * (2.2 + Math.random() * 0.8),
+      seed: event.seed
+    });
+
+    if (meteorCraters.length > 90) {
+      meteorCraters.shift();
+    }
+
+    // Brief screen shake.
+    shakeUntil = now + 380;
+    shakePower = 5.5;
+
+    meteorLog(
+      "☄ METEOR IMPACT: " +
+      country.name +
+      " · Population reduced by " +
+      event.peopleLost.toLocaleString("en-US") +
+      " people"
+    );
+
+    if (typeof updateSideUI === "function") {
+      try {
+        updateSideUI();
+      } catch (e) {}
+    }
+  }
+
+  function updateMeteorSandbox(now) {
+    if (showerActive && now >= nextMeteorAt) {
+      if (meteorsRemaining > 0) {
+        if (spawnMeteor(now)) meteorsRemaining--;
+
+        nextMeteorAt = now + 150 + Math.random() * 90;
+      }
+
+      if (meteorsRemaining <= 0) {
+        showerActive = false;
+
+        if (statusEl) {
+          statusEl.textContent = "Meteor shower finished.";
+        }
+      }
+    }
+
+    meteorEvents.forEach(function (event) {
+      if (
+        !event.resolved &&
+        now >= event.start + event.duration
+      ) {
+        resolveMeteor(event, now);
+      }
+    });
+
+    meteorEvents = meteorEvents.filter(function (event) {
+      return now < event.start + event.duration + 650;
+    });
+  }
+
+  // Draw permanent black impact craters.
+  function drawMeteorCrater(crater) {
+    var r = crater.radius;
+    var seed = crater.seed;
+
+    ctx.save();
+    ctx.translate(crater.x, crater.y);
+    ctx.beginPath();
+
+    for (var i = 0; i <= 24; i++) {
+      var angle = i / 24 * Math.PI * 2;
+
+      var wobble =
+        0.86 +
+        0.08 * Math.sin(angle * 5 + seed) +
+        0.05 * Math.sin(angle * 9 + seed * 0.7);
+
+      var px = Math.cos(angle) * r * wobble;
+      var py = Math.sin(angle) * r * wobble * 0.72;
+
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+
+    ctx.closePath();
+
+    var soot = ctx.createRadialGradient(
+      0, 0, r * 0.08,
+      0, 0, r
+    );
+
+    soot.addColorStop(0, "rgba(3,5,7,0.96)");
+    soot.addColorStop(0.58, "rgba(10,13,15,0.90)");
+    soot.addColorStop(0.86, "rgba(28,27,25,0.72)");
+    soot.addColorStop(1, "rgba(12,13,14,0.02)");
+
+    ctx.fillStyle = soot;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(
+      0, 0, r * 0.72, r * 0.52,
+      0, 0, Math.PI * 2
+    );
+
+    ctx.lineWidth = 2 / Math.max(0.5, view.z);
+    ctx.strokeStyle = "rgba(2,4,6,0.9)";
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Draw a glowing meteor with a long animated tail.
+ 
+function drawMeteor(event, now) {
+  var progress = Math.max(
+    0,
+    Math.min(1, (now - event.start) / event.duration)
+  );
+
+  var x = event.startX +
+    (event.endX - event.startX) * progress;
+
+  var y = event.startY +
+    (event.endY - event.startY) * progress;
+
+  var zoom = Math.max(0.5, view.z);
+  var size = 7 / zoom;
+  var length = CELL * 7.5;
+  var flicker = Math.sin(now / 35);
+
+  var dx = event.endX - event.startX;
+  var dy = event.endY - event.startY;
+  var angle = Math.atan2(dy, dx);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Long red-orange fire trail.
+  var fire = ctx.createLinearGradient(
+    -length, 0, size, 0
+  );
+
+  fire.addColorStop(0, "rgba(100,0,0,0)");
+  fire.addColorStop(0.25, "rgba(180,15,5,0.5)");
+  fire.addColorStop(0.55, "rgba(255,35,5,0.85)");
+  fire.addColorStop(0.82, "rgba(255,105,15,0.95)");
+  fire.addColorStop(1, "rgba(255,235,135,1)");
+
+  ctx.beginPath();
+  ctx.moveTo(-length, 0);
+
+  ctx.bezierCurveTo(
+    -length * 0.65, -size * 2.1,
+    -size * 2, -size * 1.7,
+    size * 0.2, -size * 0.35
+  );
+
+  ctx.quadraticCurveTo(
+    size * 1.4, 0,
+    size * 0.2, size * 0.35
+  );
+
+  ctx.bezierCurveTo(
+    -size * 2, size * 1.7,
+    -length * 0.65, size * 2.1,
+    -length, 0
+  );
+
+  ctx.closePath();
+
+  ctx.fillStyle = fire;
+  ctx.shadowColor = "#ff2600";
+  ctx.shadowBlur = 22 / zoom;
+  ctx.fill();
+
+  // Animated red flame tongues.
+  for (var i = 0; i < 5; i++) {
+    var wave = Math.sin(now / 45 + i * 2);
+
+    ctx.beginPath();
+    ctx.moveTo(-size * (1.5 + i * 0.8), 0);
+
+    ctx.quadraticCurveTo(
+      -size * (3 + i * 1.4),
+      wave * size * 1.6,
+      -size * (4.2 + i * 1.5),
+      wave * size * 0.8
+    );
+
+    ctx.strokeStyle =
+      i % 2 === 0
+        ? "rgba(255,35,5,0.9)"
+        : "rgba(255,150,25,0.9)";
+
+    ctx.lineWidth = (2.2 - i * 0.2) / zoom;
+    ctx.lineCap = "round";
+    ctx.stroke();
+  }   
+  for (var j = 0; j < 9; j++) {
+    var u = ((now / 55 + j * 13) % 55) / 55;
+
+    var px = -size * 2 - u * length * 0.8;
+    var py = Math.sin(now / 55 + j * 2) *
+      size * (0.6 + u);
+
+    ctx.beginPath();
+    ctx.arc(
+      px,
+      py,
+      (1.2 + (j % 3) * 0.6) / zoom,
+      0,
+      Math.PI * 2
+    );
+
+    ctx.fillStyle =
+      j % 2 === 0 ? "#ff350d" : "#ffb12e";
+
+    ctx.shadowColor = "#ff3b05";
+    ctx.shadowBlur = 10 / zoom;
+    ctx.fill();
+  }
+
+  // Red glow around the black meteor.
+  var glow = ctx.createRadialGradient(
+    0, 0, size * 0.1,
+    0, 0, size * 2.4
+  );
+
+  glow.addColorStop(0, "rgba(255,45,5,0.85)");
+  glow.addColorStop(0.4, "rgba(255,55,5,0.4)");
+  glow.addColorStop(1, "rgba(255,20,0,0)");
+
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 2.4, 0, Math.PI * 2);
+  ctx.fillStyle = glow;
+  ctx.fill();
+
+  // Large black rocky meteor ball.
+  var rock = ctx.createRadialGradient(
+    -size * 0.38,
+    -size * 0.45,
+    size * 0.08,
+    0, 0,
+    size * 1.35
+  );
+
+  rock.addColorStop(0, "#716056");
+  rock.addColorStop(0.27, "#292522");
+  rock.addColorStop(0.65, "#111214");
+  rock.addColorStop(1, "#020304");
+
+  ctx.beginPath();
+  ctx.arc(
+    0, 0,
+    size * (1.05 + flicker * 0.035),
+    0, Math.PI * 2
+  );
+
+  ctx.fillStyle = rock;
+  ctx.strokeStyle = "#a62b14";
+  ctx.lineWidth = 1.2 / zoom;
+  ctx.shadowColor = "#ff3000";
+  ctx.shadowBlur = 13 / zoom;
+  ctx.fill();
+  ctx.stroke();
+
+
+   // Hot red-orange cracks on the rock.
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.45, -size * 0.25);
+  ctx.lineTo(-size * 0.12, size * 0.05);
+  ctx.lineTo(size * 0.12, -size * 0.18);
+
+  ctx.moveTo(size * 0.15, size * 0.3);
+  ctx.lineTo(size * 0.4, size * 0.05);
+
+  ctx.strokeStyle = "#ff4a12";
+  ctx.lineWidth = 1.5 / zoom;
+  ctx.shadowColor = "#ff2500";
+  ctx.shadowBlur = 7 / zoom;
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Air defense indicator.
+  ctx.save();
+
+  ctx.font = "bold " + (9 / zoom) + "px Arial";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff1d0";
+  ctx.shadowColor = "#550900";
+  ctx.shadowBlur = 5 / zoom;
+
+  ctx.fillText(
+    "AIR DEFENSE " + event.defenseChance + "%",
+    x,
+    y - 22 / zoom
+  );
+
+  ctx.restore();
+}
+  function drawInterception(event, now) {
+        var age = now - event.impactAt;
+
+    if (age < 0 || age > 550) return;
+
+    var fade = 1 - age / 550;
+    var zoom = Math.max(0.5, view.z);
+
+    ctx.save();
+
+    ctx.beginPath();
+    ctx.arc(
+      event.endX,
+      event.endY,
+      (5 + age * 0.035) / zoom,
+      0,
+      Math.PI * 2
+    );
+
+    ctx.lineWidth = 3 / zoom;
+    ctx.strokeStyle = "rgba(100,220,255," + fade + ")";
+    ctx.shadowColor = "#56dfff";
+    ctx.shadowBlur = 14 / zoom;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(event.endX, event.endY, 4 / zoom, 0, Math.PI * 2);
+
+    ctx.fillStyle = "rgba(190,245,255," + fade + ")";
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // Create Sandbox menu.
+  var host = rawEl("mapBox") || document.body;
+
+  if (
+    host !== document.body &&
+    window.getComputedStyle(host).position === "static"
+  ) {
+    host.style.position = "relative";
+  }
+
+  var sandboxButton = document.createElement("button");
+  sandboxButton.type = "button";
+  sandboxButton.textContent = "☄ SANDBOX";
+
+  sandboxButton.style.cssText =
+    "position:" +
+    (host === document.body ? "fixed" : "absolute") +
+    ";top:12px;right:12px;z-index:200000;" +
+    "padding:10px 13px;border:1px solid #8b673d;" +
+    "border-radius:9px;background:linear-gradient(135deg,#49351c,#201b16);" +
+    "color:#ffe3a8;font-weight:900;letter-spacing:1px;cursor:pointer;";
+
+  host.appendChild(sandboxButton);
+
+  var panel = document.createElement("div");
+
+  panel.style.cssText =
+    "position:" +
+    (host === document.body ? "fixed" : "absolute") +
+    ";display:none;top:56px;right:12px;z-index:200001;" +
+    "width:235px;padding:13px;background:rgba(13,20,29,.97);" +
+    "color:#fff;border:1px solid rgba(255,190,100,.5);" +
+    "border-radius:12px;box-shadow:0 8px 26px rgba(0,0,0,.5);" +
+    "font:12px Arial,sans-serif;";
+
+  panel.innerHTML =
+    '<div style="font-weight:900;color:#ffd28b;margin-bottom:7px">METEOR SHOWER</div>' +
+    '<div style="color:#c5d0dc;line-height:1.4;margin-bottom:10px">Meteors can reduce population. Strong air defense can deflect them.</div>' +
+    '<button id="mwMeteorStart" type="button" style="width:100%;padding:9px;margin-bottom:7px;background:#87531f;color:#fff;border:0;border-radius:7px;font-weight:900;cursor:pointer">START METEOR SHOWER</button>' +
+    '<button id="mwMeteorStop" type="button" style="width:100%;padding:8px;background:#303b48;color:#fff;border:1px solid #657487;border-radius:7px;font-weight:900;cursor:pointer">STOP SPAWNING</button>' +
+    '<div id="mwMeteorStatus" style="margin-top:9px;color:#aebdca">Ready.</div>';
+
+  host.appendChild(panel);
+
+  statusEl = panel.querySelector("#mwMeteorStatus");
+
+  sandboxButton.addEventListener("click", function () {
+    panel.style.display =
+      panel.style.display === "none" ? "block" : "none";
+  });
+
+  panel.querySelector("#mwMeteorStart").addEventListener("click", function () {
+    showerActive = true;
+    meteorsRemaining = 45;
+    nextMeteorAt = performance.now();
+
+    statusEl.textContent = "Meteor shower running...";
+    meteorLog("☄ SANDBOX: Meteor shower started.");
+  });
+
+  panel.querySelector("#mwMeteorStop").addEventListener("click", function () {
+    showerActive = false;
+    meteorsRemaining = 0;
+
+    statusEl.textContent =
+      "Stopped. Meteors already in flight will finish.";
+  });
+
+  // Connect meteor effects to the existing renderer.
+  var previousMeteorRender = render;
+
+  render = function () {
+    var now = performance.now();
+    updateMeteorSandbox(now);
+
+    var offsetX = 0;
+    var offsetY = 0;
+    var remaining = shakeUntil - now;
+
+    if (remaining > 0) {
+      var fade = Math.min(1, remaining / 380);
+
+      offsetX = (Math.random() - 0.5) * 2 * shakePower * fade;
+      offsetY = (Math.random() - 0.5) * 2 * shakePower * fade;
+    }
+
+    var oldX = view.x;
+    var oldY = view.y;
+    var result;
+
+    try {
+      view.x = oldX + offsetX;
+      view.y = oldY + offsetY;
+
+      result = previousMeteorRender.apply(this, arguments);
+    } finally {
+      view.x = oldX;
+      view.y = oldY;
+    }
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x + offsetX,
+      view.y + offsetY
+    );
+
+    meteorCraters.forEach(drawMeteorCrater);
+
+    meteorEvents.forEach(function (event) {
+      if (now < event.start + event.duration) {
+        drawMeteor(event, now);
+      } else if (event.intercepted) {
+        drawInterception(event, now);
+      }
+    });
+
+    ctx.restore();
+
+    return result;
+  };
+
+  // Reset meteor effects when restarting.
+  var previousMeteorReset = resetToSetup;
+
+  resetToSetup = function () {
+    var result = previousMeteorReset.apply(this, arguments);
+
+    meteorEvents = [];
+    meteorCraters = [];
+    showerActive = false;
+    meteorsRemaining = 0;
+    shakeUntil = 0;
+    shakePower = 0;
+
+    if (statusEl) statusEl.textContent = "Ready.";
+
+    return result;
+  };
+
+  console.log("SANDBOX METEOR SHOWER enabled.");
+
+})();
+/* =====================================================
+   WORLD CONQUEST — EXTRA GAME SPEEDS: 10X + 15X
+   ===================================================== */
+
+(function () {
+  if (window.MW_EXTRA_SPEEDS_INSTALLED) return;
+
+  var anchor = rawEl("spd8") || rawEl("spd4") || rawEl("spd1");
+
+  if (!anchor || !anchor.parentNode) {
+    console.error("Extra speeds: speed buttons not found.");
+    return;
+  }
+
+  window.MW_EXTRA_SPEEDS_INSTALLED = true;
+
+  var group = anchor.parentNode;
+
+  function createSpeedButton(value) {
+    var id = "spd" + value;
+
+    if (rawEl(id)) return;
+
+    var button = anchor.cloneNode(true);
+
+    button.id = id;
+    button.type = "button";
+    button.textContent = value + "X";
+
+    button.addEventListener("click", function () {
+      setSpeed(value);
+    });
+
+    group.appendChild(button);
+  }
+
+  // Add new speed buttons.
+  createSpeedButton(10);
+  createSpeedButton(15);
+
+  // Update active button highlighting.
+  var originalSetSpeed = setSpeed;
+
+  setSpeed = function (value) {
+    originalSetSpeed(value);
+
+    [1, 2, 4, 8, 10, 15].forEach(function (v) {
+      var button = rawEl("spd" + v);
+
+      if (button) {
+        button.classList.toggle("on", v === value);
+      }
+    });
+  };
+
+  setSpeed(speed || 1);
+
+  console.log("10X + 15X GAME SPEEDS ENABLED.");
+})();
+
+/* =====================================================
+   WORLD CONQUEST — CLICKABLE CITIES
+   Live owner + captured city information panel
+   ===================================================== */
+
+(function () {
+  if (window.MW_CLICKABLE_CITIES_INSTALLED) return;
+  window.MW_CLICKABLE_CITIES_INSTALLED = true;
+
+  if (!cv || !ctx || typeof render !== "function") {
+    console.error("City system: map canvas or renderer missing.");
+    return;
+  }
+
+  // [City name, latitude, longitude]
+  var CITY_DATA = [
+    ["Washington, D.C.",38.9072,-77.0369],
+    ["New York",40.7128,-74.0060],
+    ["Los Angeles",34.0522,-118.2437],
+    ["Toronto",43.6532,-79.3832],
+    ["Mexico City",19.4326,-99.1332],
+    ["Havana",23.1136,-82.3666],
+    ["Panama City",8.9824,-79.5199],
+    ["Bogotá",4.7110,-74.0721],
+    ["Lima",-12.0464,-77.0428],
+    ["Santiago",-33.4489,-70.6693],
+    ["Buenos Aires",-34.6037,-58.3816],
+    ["São Paulo",-23.5505,-46.6333],
+    ["Rio de Janeiro",-22.9068,-43.1729],
+    ["London",51.5072,-0.1276],
+    ["Paris",48.8566,2.3522],
+    ["Berlin",52.5200,13.4050],
+    ["Madrid",40.4168,-3.7038],
+    ["Rome",41.9028,12.4964],
+    ["Moscow",55.7558,37.6173],
+    ["Kyiv",50.4501,30.5234],
+    ["Istanbul",41.0082,28.9784],
+    ["Athens",37.9838,23.7275],
+    ["Warsaw",52.2297,21.0122],
+    ["Stockholm",59.3293,18.0686],
+    ["Vienna",48.2082,16.3738],
+    ["Cairo",30.0444,31.2357],
+    ["Casablanca",33.5731,-7.5898],
+    ["Algiers",36.7538,3.0588],
+    ["Lagos",6.5244,3.3792],
+    ["Nairobi",-1.2921,36.8219],
+    ["Addis Ababa",8.9806,38.7578],
+    ["Johannesburg",-26.2041,28.0473],
+    ["Riyadh",24.7136,46.6753],
+    ["Dubai",25.2048,55.2708],
+    ["Baghdad",33.3152,44.3661],
+    ["Tehran",35.6892,51.3890],
+    ["Jerusalem",31.7683,35.2137],
+    ["Tbilisi",41.7151,44.8271],
+    ["Baku",40.4093,49.8671],
+    ["Delhi",28.6139,77.2090],
+    ["Mumbai",19.0760,72.8777],
+    ["Karachi",24.8607,67.0011],
+    ["Dhaka",23.8103,90.4125],
+    ["Bangkok",13.7563,100.5018],
+    ["Singapore",1.3521,103.8198],
+    ["Jakarta",-6.2088,106.8456],
+    ["Manila",14.5995,120.9842],
+    ["Hanoi",21.0278,105.8342],
+    ["Beijing",39.9042,116.4074],
+    ["Shanghai",31.2304,121.4737],
+    ["Seoul",37.5665,126.9780],
+    ["Tokyo",35.6762,139.6503],
+    ["Taipei",25.0330,121.5654],
+    ["Kuala Lumpur",3.1390,101.6869],
+    ["Sydney",-33.8688,151.2093],
+    ["Melbourne",-37.8136,144.9631],
+    ["Wellington",-41.2866,174.7756],
+    ["Ankara",39.9334,32.8597],
+    ["Kabul",34.5553,69.2075],
+    ["Islamabad",33.6844,73.0479],
+    ["Kolkata",22.5726,88.3639],
+    ["Ho Chi Minh City",10.8231,106.6297],
+    ["Minsk",53.9006,27.5590],
+    ["Bucharest",44.4268,26.1025],
+    ["Belgrade",44.7866,20.4489],
+    ["Prague",50.0755,14.4378],
+    ["Helsinki",60.1699,24.9384],
+    ["Accra",5.6037,-0.1870],
+    ["Kinshasa",-4.4419,15.2663]
+  ];
+
+  var cities = [];
+  var selectedCity = null;
+  var lastCountriesRef = null;
+  var lastLandListRef = null;
+
+  var host = rawEl("mapBox") || cv.parentElement || document.body;
+
+  if (
+    host !== document.body &&
+    window.getComputedStyle(host).position === "static"
+  ) {
+    host.style.position = "relative";
+  }
+
+  // City information popup.
+  var cityPopup = document.createElement("div");
+  cityPopup.id = "mwCityInfoPopup";
+
+  cityPopup.style.cssText =
+    "position:" +
+    (host === document.body ? "fixed" : "absolute") +
+    ";display:none;z-index:190000;width:230px;" +
+    "max-width:calc(100vw - 28px);" +
+    "padding:11px 12px;" +
+    "border:1px solid rgba(255,215,130,.55);" +
+    "border-radius:11px;" +
+    "background:rgba(7,17,27,.97);" +
+    "color:#f2f7fc;" +
+    "box-shadow:0 9px 28px rgba(0,0,0,.55);" +
+    "font:12px Arial,sans-serif;";
+
+  cityPopup.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">' +
+      '<b id="mwCityPopupName" style="font-size:14px;color:#ffdf9a"></b>' +
+      '<button id="mwCityPopupClose" type="button" style="border:0;border-radius:5px;background:#26384a;color:white;padding:3px 8px;cursor:pointer">×</button>' +
+    '</div>' +
+    '<div style="color:#9fb3c7;font-size:10px;letter-spacing:1px;font-weight:900">CURRENT CONTROLLER</div>' +
+    '<div id="mwCityPopupOwner" style="font-weight:900;font-size:13px;margin:3px 0 7px;color:#fff"></div>' +
+    '<div id="mwCityPopupStatus" style="font-weight:900;font-size:11px;margin-bottom:5px"></div>' +
+    '<div id="mwCityPopupOrigin" style="color:#aebdca;font-size:11px"></div>';
+
+  host.appendChild(cityPopup);
+
+  // Find the nearest real land cell for a city.
+  function findNearestLandCell(lat, lon) {
+    var baseCol = Math.floor((lon - LON0) / DL);
+    var baseRow = Math.floor((LAT1 - lat) / DL);
+
+    var bestCell = -1;
+    var bestDistance = Infinity;
+
+    var cosLat = Math.max(
+      0.15,
+      Math.cos(lat * Math.PI / 180)
+    );
+
+    for (var radius = 0; radius <= 10; radius++) {
+      for (var dr = -radius; dr <= radius; dr++) {
+        for (var dc = -radius; dc <= radius; dc++) {
+          if (Math.max(Math.abs(dr), Math.abs(dc)) !== radius) continue;
+
+          var row = baseRow + dr;
+          var col = baseCol + dc;
+
+          if (
+            row < 0 || row >= ROWS ||
+            col < 0 || col >= COLS
+          ) continue;
+
+          var cell = row * COLS + col;
+          if (!land[cell]) continue;
+
+          var dx = dc * cosLat;
+          var distance = dx * dx + dr * dr;
+
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            bestCell = cell;
+          }
+        }
+      }
+
+      if (bestCell >= 0 && bestDistance <= radius * radius) {
+        break;
+      }
+    }
+
+    return bestCell;
+  }
+
+  // Build cities after the world map has loaded.
+  function buildCities() {
+    if (!landList.length || !countries.length) return;
+
+    cities = [];
+
+    CITY_DATA.forEach(function (entry) {
+      var cell = findNearestLandCell(entry[1], entry[2]);
+      if (cell < 0) return;
+
+      var countryIndex = owner[cell];
+      var original = countries[countryIndex];
+
+      if (!original) return;
+
+      var row = (cell / COLS) | 0;
+      var col = cell - row * COLS;
+
+      cities.push({
+        name: entry[0],
+        lat: entry[1],
+        lon: entry[2],
+        cell: cell,
+        x: (col + 0.5) * CELL,
+        y: (row + 0.5) * CELL,
+        originalOwner: original.name
+      });
+    });
+
+    lastCountriesRef = countries;
+    lastLandListRef = landList;
+  }
+
+  // Read the live controller from the map ownership array.
+  function getCityController(city) {
+    var index = owner[city.cell];
+
+    return (
+      index >= 0 && countries[index]
+        ? countries[index]
+        : null
+    );
+  }
+
+  function cityScreenPosition(city) {
+    var rect = cv.getBoundingClientRect();
+
+    return {
+      x: rect.left +
+        (city.x * view.z + view.x) *
+        rect.width / cv.width,
+
+      y: rect.top +
+        (city.y * view.z + view.y) *
+        rect.height / cv.height
+    };
+  }
+
+  // Update the popup every render so conquest appears immediately.
+  function updateCityPopup() {
+    if (!selectedCity) return;
+
+    var current = getCityController(selectedCity);
+    var ownerName = current ? current.name : "Uncontrolled";
+
+    var captured =
+      !!current &&
+      current.name !== selectedCity.originalOwner;
+
+    var nameEl = cityPopup.querySelector("#mwCityPopupName");
+    var ownerEl = cityPopup.querySelector("#mwCityPopupOwner");
+    var statusEl = cityPopup.querySelector("#mwCityPopupStatus");
+    var originEl = cityPopup.querySelector("#mwCityPopupOrigin");
+
+    nameEl.textContent = "🏙 " + selectedCity.name;
+
+    ownerEl.textContent =
+      ownerName +
+      (
+        current && current.side > 0
+          ? " · " + SIDE_NAME[current.side]
+          : ""
+      );
+
+    if (captured) {
+      statusEl.textContent = "● CAPTURED CITY";
+      statusEl.style.color = "#ffad72";
+
+      originEl.textContent =
+        "Originally part of: " + selectedCity.originalOwner;
+    } else {
+      statusEl.textContent = current
+        ? "● ORIGINAL OWNER CONTROLS THIS CITY"
+        : "● NO CONTROLLER";
+
+      statusEl.style.color = current ? "#82e6a5" : "#c8c8c8";
+
+      originEl.textContent =
+        "Original owner: " + selectedCity.originalOwner;
+    }
+
+    var p = cityScreenPosition(selectedCity);
+    var hostRect = host.getBoundingClientRect();
+
+    var left = p.x - hostRect.left + 13;
+    var top = p.y - hostRect.top + 13;
+
+    var popupWidth = Math.min(230, host.clientWidth - 16);
+    var popupHeight = 135;
+
+    if (left + popupWidth > host.clientWidth - 5) {
+      left = p.x - hostRect.left - popupWidth - 13;
+    }
+
+    if (top + popupHeight > host.clientHeight - 5) {
+      top = p.y - hostRect.top - popupHeight - 13;
+    }
+
+    cityPopup.style.left =
+      Math.max(5, Math.min(
+        host.clientWidth - popupWidth - 5,
+        left
+      )) + "px";
+
+    cityPopup.style.top =
+      Math.max(5, Math.min(
+        host.clientHeight - popupHeight - 5,
+        top
+      )) + "px";
+
+    cityPopup.style.display = "block";
+  }
+
+  // Draw the city markers over the map.
+  function drawCityMarkers() {
+    if (!cities.length) return;
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    cities.forEach(function (city) {
+      var current = getCityController(city);
+
+      var color =
+        current && current.color
+          ? current.color
+          : "#d9b56d";
+
+      var r = 4.2 / Math.max(0.7, view.z);
+
+      ctx.save();
+
+      ctx.shadowColor = "rgba(0,0,0,.9)";
+      ctx.shadowBlur = 4 / Math.max(0.7, view.z);
+
+      // Dark outer border.
+      ctx.beginPath();
+      ctx.arc(city.x, city.y, r * 1.55, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(4,10,16,.9)";
+      ctx.fill();
+
+      // Country-colored city marker.
+      ctx.beginPath();
+      ctx.arc(city.x, city.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.lineWidth = 1.1 / Math.max(0.7, view.z);
+      ctx.strokeStyle = "#fff0c5";
+      ctx.stroke();
+
+      // White center.
+      ctx.beginPath();
+      ctx.arc(city.x, city.y, r * 0.27, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+
+      ctx.restore();
+
+      // City names at closer zoom.
+      if (view.z >= 1.8) {
+        ctx.save();
+
+        ctx.font = "bold " + (9 / view.z) + "px Arial";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+
+        var labelX = city.x + r * 1.9;
+        var labelY = city.y - r * 1.4;
+        var width = ctx.measureText(city.name).width;
+
+        ctx.fillStyle = "rgba(3,9,15,.82)";
+
+        ctx.fillRect(
+          labelX - 3 / view.z,
+          labelY - 6 / view.z,
+          width + 6 / view.z,
+          12 / view.z
+        );
+
+        ctx.fillStyle = "#fff1ce";
+        ctx.fillText(city.name, labelX, labelY);
+
+        ctx.restore();
+      }
+    });
+
+    ctx.restore();
+  }
+
+  // Catch city clicks before the normal country-selection handler.
+  cv.addEventListener("pointerup", function (e) {
+    if (!pdrag || pdrag.pointerId !== e.pointerId || pdrag.moved) return;
+    if (Date.now() < ignoreMapTapUntil) return;
+
+    if (pdrag.btn !== 0 && e.pointerType !== "touch") return;
+    if (!cities.length) return;
+
+    var bestCity = null;
+    var bestDistance = Infinity;
+
+    cities.forEach(function (city) {
+      var p = cityScreenPosition(city);
+
+      var dx = e.clientX - p.x;
+      var dy = e.clientY - p.y;
+
+      var distance = Math.sqrt(dx * dx + dy * dy);
+
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestCity = city;
+      }
+    });
+
+    if (
+      bestCity &&
+      bestDistance <= (e.pointerType === "touch" ? 21 : 15)
+    ) {
+      selectedCity = bestCity;
+
+      el("tip").classList.add("hidden");
+
+      // Finish pointer gesture because normal map click is cancelled.
+      delete activeMapPointers[e.pointerId];
+
+      try {
+        cv.releasePointerCapture(e.pointerId);
+      } catch (err) {}
+
+      pdrag = null;
+      mapGesture = null;
+
+      updateCityPopup();
+
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+    } else if (selectedCity) {
+      selectedCity = null;
+      cityPopup.style.display = "none";
+    }
+  }, true);
+
+  cityPopup.querySelector("#mwCityPopupClose").addEventListener(
+    "click",
+    function () {
+      selectedCity = null;
+      cityPopup.style.display = "none";
+    }
+  );
+
+  // Connect to the existing renderer.
+  var previousCityRender = render;
+
+  render = function () {
+    if (
+      landList.length &&
+      (
+        countries !== lastCountriesRef ||
+        landList !== lastLandListRef ||
+        !cities.length
+      )
+    ) {
+      buildCities();
+    }
+
+    var result = previousCityRender.apply(this, arguments);
+
+    if (cities.length) {
+      drawCityMarkers();
+      updateCityPopup();
+    }
+
+    return result;
+  };
+
+  // Close city popup after a full game reset.
+  var previousCityReset = resetToSetup;
+
+  resetToSetup = function () {
+    var result = previousCityReset.apply(this, arguments);
+
+    selectedCity = null;
+    cityPopup.style.display = "none";
+
+    return result;
+  };
+
+  console.log("CLICKABLE CITIES + LIVE COUNTRY CONTROL enabled.");
+
+})();
