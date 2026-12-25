@@ -11406,7 +11406,6 @@ function drawMeteor(event, now) {
 
   resetToSetup = function () {
     var result = previousCityReset.apply(this, arguments);
-
     selectedCity = null;
     cityPopup.style.display = "none";
 
@@ -11415,4 +11414,826 @@ function drawMeteor(event, now) {
 
   console.log("CLICKABLE CITIES + LIVE COUNTRY CONTROL enabled.");
 
+})();
+/* =====================================================
+   NUCLEAR WEAPONS — REAL NUCLEAR-ARMED COUNTRIES ONLY
+   Rare, catastrophic strikes with a large black blast effect
+   ===================================================== */
+
+(function () {
+  if (window.MW_NUKES_INSTALLED) return;
+  window.MW_NUKES_INSTALLED = true;
+
+  if (
+    typeof countries === "undefined" ||
+    typeof simTick !== "function" ||
+    typeof render !== "function"
+  ) {
+    console.error("Nukes: required game systems missing.");
+    return;
+  }
+
+  var NUKE_COUNTRIES = {
+    unitedstatesofamerica: 7,
+    russia: 7,
+    china: 5,
+    france: 3,
+    unitedkingdom: 3,
+    india: 3,
+    pakistan: 3,
+    northkorea: 2,
+    israel: 2
+  };
+
+var nukeEvents = [];
+var nukeFlashUntil = 0;
+
+var nukeScars = [];
+var nukeSmoke = [];
+
+  function nukeAssignStocks() {
+    countries.forEach(function (c) {
+      var key = norm(c.name);
+      var stock = NUKE_COUNTRIES[key];
+
+      c.isNuclear = !!stock;
+      c.nukes = stock || 0;
+    });
+  }
+
+  // დასაწყისში და ყოველი ახალი რუკის ჩატვირთვისას
+  nukeAssignStocks();
+
+  ["buildWorld", "mwBuildHistoricalWorld"].forEach(function (name) {
+    if (typeof window[name] !== "function") return;
+    var old = window[name];
+    window[name] = function () {
+      var r = old.apply(this, arguments);
+      nukeAssignStocks();
+      return r;
+    };
+  });
+
+  if (typeof resetToSetup === "function") {
+    var oldReset = resetToSetup;
+    resetToSetup = function () {
+      var r = oldReset.apply(this, arguments);
+      nukeAssignStocks();
+      return r;
+    };
+  }
+
+  // ---------- სროლის ადგილის/სამიზნის არჩევა ----------
+
+  function nukePickTarget(k) {
+    // ბირთვულ დარტყმას საერთო საზღვარი არ სჭირდება:
+    // სამიზნე შეიძლება იყოს რუკის ნებისმიერ წერტილში მყოფი მტერი.
+    var A = countries[k];
+    if (!A || !A.alive || !landList || !landList.length) return -1;
+
+    var enemies = [];
+    for (var i = 0; i < landList.length; i++) {
+      var cell = landList[i];
+      var dk = owner[cell];
+      var D = countries[dk];
+      if (D && D.alive && D.side > 0 && D.side !== A.side) {
+        enemies.push(cell);
+      }
+    }
+
+    if (!enemies.length) return -1;
+    return enemies[(Math.random() * enemies.length) | 0];
+  }
+
+  function nukeSiteFor(k) {
+    var A = countries[k];
+    var cr = Math.max(0, Math.min(ROWS - 1, Math.round(A.sy / Math.max(1, A.cells))));
+    var cc = Math.max(0, Math.min(COLS - 1, Math.round(A.sx / Math.max(1, A.cells))));
+    return cr * COLS + cc;
+  }
+
+  // ---------- გასროლის მცდელობა ----------
+
+function nukeTryLaunches() {
+  if (phase !== "war") return;
+  if (typeof MW_MEDIEVAL_ACTIVE !== "undefined" && MW_MEDIEVAL_ACTIVE) return;
+  if (tickCount % 20 !== 0) return;
+
+  for (var k = 0; k < countries.length; k++) {
+    var A = countries[k];
+
+    if (!A.alive || A.side <= 0 || !A.isNuclear || A.nukes <= 0) continue;
+
+    // ომის დროს ბირთვული დარტყმის შანსი.
+    if (Math.random() > 0.16) continue;
+
+    var target = nukePickTarget(k);
+    if (target < 0) continue;
+
+    var src = nukeSiteFor(k);
+
+    nukeLaunch(k, src, target);
+    A.nukes--;
+
+    break;
+  }
+}
+  function nukeLaunch(k, src, target) {
+    var A = countries[k];
+    var sr = (src / COLS) | 0, sc = src - sr * COLS;
+    var tr = (target / COLS) | 0, tc = target - tr * COLS;
+
+    nukeEvents.push({
+      x1: (sc + 0.5) * CELL, y1: (sr + 0.5) * CELL,
+      x2: (tc + 0.5) * CELL, y2: (tr + 0.5) * CELL,
+      t0: performance.now(), dur: 2200,
+      resolved: false, target: target, attacker: k
+    });
+
+    addLog("☢ NUCLEAR LAUNCH: " + A.name + " has launched a nuclear missile!");
+  }
+
+  function nukeResolve(ev) {
+    ev.resolved = true;
+
+    var dk = owner[ev.target];
+    var D = countries[dk];
+    var A = countries[ev.attacker];
+    if (!D || !D.alive) return;
+
+    // კატასტროფული ზიანი: ჯარი, მოსახლეობა, ტერიტორია ამ არეალში
+    var lossArmy = D.army * (0.55 + Math.random() * 0.2);
+    D.army = Math.max(0, D.army - lossArmy);
+    D.disrupt = 8;
+
+    if (D.pop) {
+      D.pop = Math.max(0.01, D.pop * (0.75 + Math.random() * 0.1));
+      D.gdppc = (D.gdp || 1) / Math.max(0.001, D.pop) * 1000;
+    }
+
+    if (typeof mwRecordCountryCasualties === "function") {
+      mwRecordCountryCasualties(D, lossArmy);
+    }
+
+    // ტერიტორიული განადგურება სამიზნის გარშემო (გადადის ნეიტრალურზე)
+    var tr = (ev.target / COLS) | 0, tc = ev.target - tr * COLS;
+   nukeCreateResidue(ev);
+    var rad = Math.max(2, Math.round(2.5 * K));
+    for (var dr = -rad; dr <= rad; dr++) {
+      for (var dc = -rad; dc <= rad; dc++) {
+        if (dr * dr + dc * dc > rad * rad) continue;
+        var rr = tr + dr, cc = tc + dc;
+        if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+        var j = rr * COLS + cc;
+        if (!land[j] || owner[j] !== dk) continue;
+        var prevOwner = owner[j];
+        owner[j] = dk; // მფლობელი იგივე რჩება, უბრალოდ "დამწვარი" ვიზუალი დაემატება
+        if (typeof pending !== "undefined") pending.push(j);
+      }
+    }
+
+    addLog("☢ NUCLEAR STRIKE on " + D.name + " by " + (A ? A.name : "unknown") +
+      ": massive casualties, territory devastated.");
+
+    nukeFlashUntil = performance.now() + 450;
+    if (typeof updateSideUI === "function") updateSideUI();
+    if (typeof repaintCells === "function" && pending && pending.length) {
+      repaintCells(pending);
+      pending.length = 0;
+    }
+  }
+
+  // ---------- ვიზუალი: დიდი, ლამაზი შავი აფეთქება ----------
+
+  function nukeDrawTrail(ev, progress) {
+    var mx = (ev.x1 + ev.x2) / 2;
+    var my = (ev.y1 + ev.y2) / 2 - Math.sqrt(
+      (ev.x2 - ev.x1) * (ev.x2 - ev.x1) + (ev.y2 - ev.y1) * (ev.y2 - ev.y1)
+    ) * 0.3;
+
+    var a = (1 - progress) * (1 - progress), b = 2 * (1 - progress) * progress, c = progress * progress;
+    var hx = a * ev.x1 + b * mx + c * ev.x2;
+    var hy = a * ev.y1 + b * my + c * ev.y2;
+
+    ctx.save();
+    ctx.lineWidth = 2.4 / Math.max(0.5, view.z);
+    ctx.strokeStyle = "rgba(255,80,30,0.85)";
+    ctx.beginPath();
+    var steps = 10;
+    for (var i = 0; i <= steps; i++) {
+      var u = Math.max(0, progress - 0.5 * (1 - i / steps));
+      var aa = (1 - u) * (1 - u), bb = 2 * (1 - u) * u, cc2 = u * u;
+      var px = aa * ev.x1 + bb * mx + cc2 * ev.x2;
+      var py = aa * ev.y1 + bb * my + cc2 * ev.y2;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(hx, hy, 3 / Math.max(0.5, view.z), 0, Math.PI * 2);
+    ctx.fillStyle = "#fff3c0";
+    ctx.shadowColor = "#ff6a1a";
+    ctx.shadowBlur = 12 / Math.max(0.5, view.z);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function nukeDrawBlast(ev, age) {
+    var progress = Math.min(1, age / 1700);
+    var x = ev.x2, y = ev.y2;
+    var zoom = Math.max(0.5, view.z);
+    var fade = 1 - progress;
+
+    ctx.save();
+
+    // დიდი, ლამაზი შავი ბურთი + ნარინჯისფერი ცეცხლის რგოლი
+    var maxR = CELL * (10 + 30 * progress);
+
+    var core = ctx.createRadialGradient(x, y, maxR * 0.02, x, y, maxR);
+    core.addColorStop(0, "rgba(10,8,8," + (0.95 * fade) + ")");
+    core.addColorStop(0.35, "rgba(25,15,12," + (0.85 * fade) + ")");
+    core.addColorStop(0.7, "rgba(60,20,8," + (0.45 * fade) + ")");
+    core.addColorStop(1, "rgba(255,120,30,0)");
+
+    ctx.beginPath();
+    ctx.arc(x, y, maxR, 0, Math.PI * 2);
+    ctx.fillStyle = core;
+    ctx.fill();
+
+    // ცეცხლის კიდე
+    ctx.beginPath();
+    ctx.arc(x, y, maxR * 0.55, 0, Math.PI * 2);
+    ctx.lineWidth = 4 / zoom;
+    ctx.strokeStyle = "rgba(255,110,30," + (0.8 * fade) + ")";
+    ctx.stroke();
+
+    // მუშრუმის ბოლქვი (ზედა შავი ღრუბელი)
+    ctx.beginPath();
+    ctx.ellipse(x, y - maxR * 0.9, maxR * 0.55, maxR * 0.42, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(10,8,8," + (0.8 * fade) + ")";
+    ctx.fill();
+
+    ctx.restore();
+
+    if (age < 120) {
+      // პირველი თეთრი ბრჭყვიალა
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, CELL * 6 * (age / 120), 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,250,220," + (1 - age / 120) + ")";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+function nukeCreateResidue(ev) {
+  var x = ev.x2;
+  var y = ev.y2;
+
+  nukeScars.push({
+    x: x,
+    y: y,
+    radius: CELL * (7 + Math.random() * 4),
+    rotation: Math.random() * Math.PI
+  });
+
+  if (nukeScars.length > 100) {
+    nukeScars.shift();
+  }
+
+  // დიდი, მოძრავი კვამლის ღრუბელი.
+  for (var i = 0; i < 24; i++) {
+    nukeSmoke.push({
+      x: x + (Math.random() - 0.5) * CELL * 5,
+      y: y + (Math.random() - 0.5) * CELL * 3,
+
+      vx: (Math.random() - 0.5) * 0.025,
+      vy: -(0.012 + Math.random() * 0.025),
+
+      radius: CELL * (1.5 + Math.random() * 3),
+      life: 9000 + Math.random() * 5000,
+      start: performance.now()
+    });
+  }
+}
+
+function nukeDrawResidue(now) {
+  // მუდმივი შავი დამწვარი კვალი.
+  nukeScars.forEach(function (s) {
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.rotation);
+
+    var gradient = ctx.createRadialGradient(
+      0, 0, s.radius * 0.05,
+      0, 0, s.radius
+    );
+
+    gradient.addColorStop(0, "rgba(5,5,5,0.92)");
+    gradient.addColorStop(0.45, "rgba(15,13,12,0.82)");
+    gradient.addColorStop(0.75, "rgba(30,25,20,0.55)");
+    gradient.addColorStop(1, "rgba(25,20,15,0)");
+
+    ctx.beginPath();
+    ctx.ellipse(
+      0, 0,
+      s.radius,
+      s.radius * 0.65,
+      0, 0, Math.PI * 2
+    );
+
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // მოძრავი კვამლის ღრუბლები.
+  nukeSmoke = nukeSmoke.filter(function (s) {
+    var age = now - s.start;
+    return age < s.life;
+  });
+
+  nukeSmoke.forEach(function (s) {
+    var age = now - s.start;
+    var p = age / s.life;
+    var fade = Math.sin(p * Math.PI) * 0.55;
+
+    var x = s.x + s.vx * age;
+    var y = s.y + s.vy * age;
+    var radius = s.radius * (0.7 + p * 1.5);
+
+    var gradient = ctx.createRadialGradient(
+      x, y, radius * 0.05,
+      x, y, radius
+    );
+
+    gradient.addColorStop(0, "rgba(8,8,9," + fade + ")");
+    gradient.addColorStop(0.55, "rgba(24,23,22," + (fade * 0.8) + ")");
+    gradient.addColorStop(1, "rgba(35,32,30,0)");
+
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+  });
+}
+
+  function nukeDrawEvents() {
+    var now = performance.now();
+
+    ctx.save();
+    ctx.setTransform(view.z, 0, 0, view.z, view.x, view.y);
+nukeDrawResidue(now);
+    nukeEvents.forEach(function (ev) {
+      var age = now - ev.t0;
+      if (age < ev.dur) {
+        nukeDrawTrail(ev, age / ev.dur);
+      } else {
+        if (!ev.resolved) nukeResolve(ev);
+        nukeDrawBlast(ev, age - ev.dur);
+      }
+    });
+
+    ctx.restore();
+
+    nukeEvents = nukeEvents.filter(function (ev) {
+      return now - ev.t0 < ev.dur + 1900;
+    });
+
+    // ეკრანის მთლიანი თეთრი ციმციმი დარტყმის მომენტში
+    if (now < nukeFlashUntil) {
+      var a = (nukeFlashUntil - now) / 450;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "rgba(255,255,255," + (0.5 * a) + ")";
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.restore();
+    }
+  }
+
+  // ---------- ჩართვა არსებულ ციკლში ----------
+
+  var nukeOldSimTick = simTick;
+  simTick = function () {
+    var r = nukeOldSimTick.apply(this, arguments);
+    if (phase === "war") nukeTryLaunches();
+    return r;
+  };
+
+  var nukeOldRender = render;
+  render = function () {
+    var r = nukeOldRender.apply(this, arguments);
+   if (
+  nukeEvents.length ||
+  nukeScars.length ||
+  nukeSmoke.length ||
+  performance.now() < nukeFlashUntil
+) {
+  nukeDrawEvents();
+}
+    return r;
+  };
+
+  var nukeOldReset = resetToSetup;
+  resetToSetup = function () {
+    var r = nukeOldReset.apply(this, arguments);
+    nukeEvents = [];
+    nukeScars = [];
+nukeSmoke = [];
+    nukeFlashUntil = 0;
+    nukeAssignStocks();
+    return r;
+  };
+
+  // tooltip-ში ბირთვული სტატუსის ჩვენება
+  if (typeof showTip === "function") {
+    var nukeOldShowTip = showTip;
+    showTip = function (e, i) {
+      nukeOldShowTip.apply(this, arguments);
+      if (i < 0) return;
+      var c = countries[owner[i]];
+      if (!c || !c.isNuclear) return;
+      var tip = rawEl("tip");
+      if (!tip || tip.classList.contains("hidden")) return;
+      tip.innerHTML += "<br>☢ Nuclear power · " + c.nukes + " warhead(s) left";
+    };
+  }
+
+  console.log("Nuclear weapons system enabled (real nuclear-armed countries only).");
+})();
+
+
+/* =========================================================
+   WORLD CONQUEST — AUTOMATIC WAR ROCKET VISUALS
+   Stylized in-game projectiles only; no extra combat damage.
+   ========================================================= */
+(function () {
+  if (typeof simTick !== "function" ||
+      typeof launchRocket !== "function" ||
+      typeof landList === "undefined" ||
+      typeof countries === "undefined") return;
+
+  var oldWarRocketSimTick = simTick;
+  var lastWarRocketTick = -999999;
+
+  function wcWarRocketCellCenter(k, ownedCells) {
+    if (!ownedCells || !ownedCells.length) return -1;
+
+    var C = countries[k];
+    var targetX = C && C.cells > 0 ? C.sx / C.cells : 0;
+    var targetY = C && C.cells > 0 ? C.sy / C.cells : 0;
+    var best = ownedCells[0];
+    var bestD = Infinity;
+
+    for (var i = 0; i < ownedCells.length; i++) {
+      var cell = ownedCells[i];
+      var row = (cell / COLS) | 0;
+      var col = cell - row * COLS;
+      var dx = col - targetX;
+      var dy = row - targetY;
+      var d = dx * dx + dy * dy;
+      if (d < bestD) {
+        bestD = d;
+        best = cell;
+      }
+    }
+    return best;
+  }
+
+  function wcWarRocketLaunchSalvos() {
+    if (phase !== "war") return;
+    if (typeof MW_MEDIEVAL_ACTIVE !== "undefined" && MW_MEDIEVAL_ACTIVE) return;
+    if (tickCount - lastWarRocketTick < 8) return;
+
+    var ownedByCountry = [];
+    var cellsBySide = {};
+    var countriesBySide = {};
+    var activeSides = [];
+
+    for (var k = 0; k < countries.length; k++) {
+      var C = countries[k];
+      if (!C || !C.alive || !(C.side > 0)) continue;
+      if (!countriesBySide[C.side]) countriesBySide[C.side] = [];
+      countriesBySide[C.side].push(k);
+    }
+
+    for (var s in countriesBySide) {
+      if (Object.prototype.hasOwnProperty.call(countriesBySide, s)) {
+        activeSides.push(Number(s));
+        cellsBySide[s] = [];
+      }
+    }
+    if (activeSides.length < 2) return;
+
+    for (var i = 0; i < landList.length; i++) {
+      var cell = landList[i];
+      var ownerIndex = owner[cell];
+      var C2 = countries[ownerIndex];
+      if (!C2 || !C2.alive || !(C2.side > 0)) continue;
+
+      if (!ownedByCountry[ownerIndex]) ownedByCountry[ownerIndex] = [];
+      ownedByCountry[ownerIndex].push(cell);
+      if (!cellsBySide[C2.side]) cellsBySide[C2.side] = [];
+      cellsBySide[C2.side].push(cell);
+    }
+
+    var launched = 0;
+    for (var si = 0; si < activeSides.length; si++) {
+      var side = activeSides[si];
+      var attackers = countriesBySide[side].filter(function (idx) {
+        return ownedByCountry[idx] && ownedByCountry[idx].length;
+      });
+      var enemyCells = [];
+      for (var sj = 0; sj < activeSides.length; sj++) {
+        if (activeSides[sj] === side) continue;
+        var group = cellsBySide[activeSides[sj]] || [];
+        for (var ei = 0; ei < group.length; ei++) enemyCells.push(group[ei]);
+      }
+      if (!attackers.length || !enemyCells.length) continue;
+
+      var attackerIndex = attackers[(Math.random() * attackers.length) | 0];
+      var source = wcWarRocketCellCenter(attackerIndex, ownedByCountry[attackerIndex]);
+      var target = enemyCells[(Math.random() * enemyCells.length) | 0];
+      if (source < 0 || target < 0 || source === target) continue;
+
+      var sr = (source / COLS) | 0;
+      var sc = source - sr * COLS;
+      var tr = (target / COLS) | 0;
+      var tc = target - tr * COLS;
+      var distance = Math.max(1, Math.sqrt((tr - sr) * (tr - sr) + (tc - sc) * (tc - sc)));
+      var duration = Math.max(650, Math.min(2600, 650 + distance * 10 / Math.max(1, K)));
+
+      // Existing map rocket renderer draws the curved trail and impact flash.
+      // These visuals do not add damage or change territory.
+      launchRocket(source, target, false, false, side, 0, duration);
+      launched++;
+    }
+
+    if (launched > 0) lastWarRocketTick = tickCount;
+  }
+
+  simTick = function () {
+    var result = oldWarRocketSimTick.apply(this, arguments);
+    wcWarRocketLaunchSalvos();
+    return result;
+  };
+
+  var oldWarRocketReset = resetToSetup;
+  if (typeof oldWarRocketReset === "function") {
+    resetToSetup = function () {
+      var result = oldWarRocketReset.apply(this, arguments);
+      lastWarRocketTick = -999999;
+      if (typeof rockets !== "undefined") rockets = [];
+      return result;
+    };
+  }
+
+  console.log("World Conquest automatic war rocket visuals enabled.");
+})();
+
+
+/* =========================================================
+   WORLD CONQUEST — IN-GAME ASSET BAR + MAP ACTIONS
+   Asset bar is shown only after the map simulation starts.
+   All effects are stylized, non-graphic game visuals.
+   ========================================================= */
+(function () {
+  if (typeof cv === "undefined") return;
+
+  var wcAsset = {
+    category: "DISASTERS", selected: null, hidden: false,
+    firstCountry: -1, effects: [], objects: [], xp: 0, level: 1,
+    toast: "", toastUntil: 0, lastRender: 0
+  };
+
+  var wcItems = {
+    DISASTERS: [
+      { id:"storm", icon:"🌩️", name:"STORM", level:1 },
+      { id:"tornado", icon:"🌪️", name:"TORNADO", level:2 },
+      { id:"volcano", icon:"🌋", name:"VOLCANIC ERUPTION", level:3 }
+    ],
+    POLITICS: [
+      { id:"populationUp", icon:"🟢＋", name:"POPULATION +", level:1 },
+      { id:"populationDown", icon:"🔴－", name:"POPULATION −", level:1 },
+      { id:"nuclearDuel", icon:"☢️", name:"NUCLEAR CONFRONTATION", level:4 },
+      { id:"tsar", icon:"🚀", name:"TSAR-LEVEL IMPACT", level:5 }
+    ],
+    COSMIC: [
+      { id:"meteor", icon:"☄️", name:"METEOR STRIKE", level:2 }
+    ],
+    CREATOR: [
+      { id:"tree", icon:"🌳", name:"TREE", level:1 },
+      { id:"building", icon:"🏢", name:"BUILDING", level:2 },
+      { id:"tower", icon:"🗼", name:"TOWER", level:3 },
+      { id:"statue", icon:"🗿", name:"STATUE", level:4 }
+    ]
+  };
+
+  var style = document.createElement("style");
+  style.textContent = `
+  #wcAssetDock{position:relative;z-index:80;width:100%;min-width:0;flex:0 0 100%;grid-column:1 / -1;display:flex;flex-direction:column;align-items:center;gap:6px;margin:8px auto 12px;box-sizing:border-box;pointer-events:auto}
+  #wcAssetBar{position:relative;z-index:80;left:auto;bottom:auto;transform:none;width:min(960px,calc(100% - 24px));margin:0 auto;padding:10px 12px 9px;box-sizing:border-box;background:linear-gradient(180deg,rgba(13,31,53,.97),rgba(4,14,28,.98));border:1px solid rgba(117,190,255,.48);border-radius:15px;box-shadow:0 8px 30px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.08);color:#eaf5ff;font:12px Arial,sans-serif;backdrop-filter:blur(8px)}
+  #wcAssetBar.wc-hidden{display:none}#wcAssetBar .wc-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}#wcAssetBar .wc-brand{font-weight:900;letter-spacing:1.4px;color:#a9d9ff;margin-right:auto}#wcAssetBar .wc-xp{font-weight:800;color:#bde7ff;font-size:11px}#wcAssetBar .wc-hide{border:1px solid #527b9e;background:#132c46;color:#eaf5ff;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer}
+  #wcAssetBar .wc-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:7px;scrollbar-width:thin}#wcAssetBar button{font-family:inherit}#wcAssetBar .wc-tab{white-space:nowrap;border:1px solid #355878;background:#102943;color:#c8e2f7;border-radius:8px;padding:7px 12px;font-size:10px;font-weight:900;letter-spacing:.7px;cursor:pointer}#wcAssetBar .wc-tab.active{background:linear-gradient(135deg,#1478b7,#1a4c7c);border-color:#79caff;color:#fff;box-shadow:0 0 12px #1b8bd866}
+  #wcAssetBar .wc-slots{display:flex;gap:8px;overflow-x:auto;padding:2px 1px 5px;scrollbar-width:thin}#wcAssetBar .wc-slot{position:relative;flex:0 0 78px;min-height:72px;border:1px solid #35516c;border-radius:10px;background:linear-gradient(145deg,#17324d,#0b1c30);color:#eaf5ff;cursor:pointer;padding:7px 4px 5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}#wcAssetBar .wc-slot .ico{font-size:24px;line-height:27px}#wcAssetBar .wc-slot .nm{font-size:8px;font-weight:900;text-align:center;line-height:1.15;letter-spacing:.25px}#wcAssetBar .wc-slot .lv{position:absolute;right:4px;top:3px;font-size:8px;color:#9fc7e8}#wcAssetBar .wc-slot.selected{border-color:#77d6ff;box-shadow:0 0 0 2px #31a9e866,0 0 14px #31a9e866;background:linear-gradient(145deg,#20577d,#102b47)}#wcAssetBar .wc-slot.locked{opacity:.42;filter:grayscale(1);cursor:not-allowed}#wcAssetBar .wc-hint{color:#9bb9d2;font-size:10px;margin-top:4px;min-height:12px}
+  #wcAssetBar .wc-progress{height:4px;background:#142b40;border-radius:8px;overflow:hidden;flex:1;min-width:90px}#wcAssetBar .wc-progress i{display:block;height:100%;background:linear-gradient(90deg,#29a7e8,#75e2ff);width:0%}
+  #wcAssetToggle{position:relative;z-index:81;left:auto;bottom:auto;transform:none;margin:0 auto;border:1px solid #6cbce9;background:#102b45;color:#eaf7ff;border-radius:10px;padding:9px 16px;font:bold 11px Arial;letter-spacing:1px;cursor:pointer;box-shadow:0 5px 18px #0008}
+  #wcAssetToast{position:relative;z-index:82;left:auto;bottom:auto;transform:none;margin:0 auto;background:#07192beF;border:1px solid #65b9ed;color:#f0f8ff;padding:9px 14px;border-radius:9px;font:bold 12px Arial;pointer-events:none;opacity:0;transition:opacity .2s;max-width:90%;text-align:center}#wcAssetToast.show{opacity:1}
+  @media(max-width:600px){#wcAssetDock{margin:6px auto 10px}#wcAssetBar{width:calc(100% - 12px);padding:8px}#wcAssetBar .wc-slot{flex-basis:68px;min-height:66px}#wcAssetBar .wc-brand{font-size:10px}}
+  `;
+  document.head.appendChild(style);
+
+  var box = document.getElementById("mapBox") || cv.parentElement;
+  if (!box || !box.parentElement) return;
+  var dock = document.createElement("div");
+  dock.id = "wcAssetDock";
+  var assetParent = box.parentElement;
+  var assetParentDisplay = window.getComputedStyle(assetParent).display;
+  // Keep the map at its full size: the asset dock must occupy its own row,
+  // rather than becoming a side-by-side flex/grid item that squeezes the map.
+  if (assetParentDisplay.indexOf("flex") === 0) {
+    assetParent.style.flexWrap = "wrap";
+    box.style.flex = "0 0 100%";
+    box.style.minWidth = "0";
+    box.style.width = "100%";
+  } else if (assetParentDisplay.indexOf("grid") === 0) {
+    box.style.gridColumn = "1 / -1";
+    box.style.minWidth = "0";
+    dock.style.gridColumn = "1 / -1";
+  }
+  assetParent.insertBefore(dock, box.nextSibling);
+  var bar = document.createElement("div");
+  bar.id = "wcAssetBar";
+  bar.innerHTML = '<div class="wc-top"><span class="wc-brand">✦ ASSET BAR</span><span class="wc-xp" id="wcAssetLevel">LEVEL 1</span><div class="wc-progress"><i id="wcAssetProgress"></i></div><span class="wc-xp" id="wcAssetXP">0 XP</span><button class="wc-hide" id="wcAssetHide">HIDE</button></div><div class="wc-tabs" id="wcAssetTabs"></div><div class="wc-slots" id="wcAssetSlots"></div><div class="wc-hint" id="wcAssetHint">Choose an item, then click a point on the map.</div>';
+  var toggle = document.createElement("button");
+  toggle.id = "wcAssetToggle"; toggle.textContent = "✦ ASSETS"; toggle.style.display = "none";
+  var toast = document.createElement("div"); toast.id = "wcAssetToast";
+  dock.appendChild(bar); dock.appendChild(toggle); dock.appendChild(toast);
+
+  function wcSay(s) {
+    wcAsset.toast = s; wcAsset.toastUntil = Date.now() + 2600;
+    toast.textContent = s; toast.classList.add("show");
+  }
+  function wcAddXP(n) {
+    wcAsset.xp += n;
+    var newLevel = Math.min(10, 1 + Math.floor(wcAsset.xp / 25));
+    if (newLevel > wcAsset.level) { wcAsset.level = newLevel; wcSay("LEVEL UP! ASSET LEVEL " + newLevel); }
+    drawBar();
+  }
+  function drawBar() {
+    var tabs = document.getElementById("wcAssetTabs");
+    var slots = document.getElementById("wcAssetSlots");
+    tabs.innerHTML = ""; slots.innerHTML = "";
+    Object.keys(wcItems).forEach(function (cat) {
+      var b = document.createElement("button"); b.className = "wc-tab" + (wcAsset.category === cat ? " active" : ""); b.textContent = cat;
+      b.addEventListener("click", function () { wcAsset.category = cat; wcAsset.selected = null; wcAsset.firstCountry = -1; drawBar(); });
+      tabs.appendChild(b);
+    });
+    wcItems[wcAsset.category].forEach(function (item, idx) {
+      var locked = wcAsset.level < item.level;
+      var b = document.createElement("button");
+      b.className = "wc-slot" + (wcAsset.selected === item.id ? " selected" : "") + (locked ? " locked" : "");
+      b.innerHTML = '<span class="lv">' + (locked ? "🔒" : (idx + 1)) + '</span><span class="ico">' + item.icon + '</span><span class="nm">' + item.name + '</span>';
+      b.title = locked ? "Unlock at level " + item.level : item.name;
+      b.addEventListener("click", function () {
+        if (locked) { wcSay("UNLOCK AT LEVEL " + item.level); return; }
+        wcAsset.selected = item.id; wcAsset.firstCountry = -1; drawBar();
+        document.getElementById("wcAssetHint").textContent = item.name + " — click the map to use it.";
+      });
+      slots.appendChild(b);
+    });
+    document.getElementById("wcAssetLevel").textContent = "LEVEL " + wcAsset.level;
+    document.getElementById("wcAssetXP").textContent = wcAsset.xp + " XP";
+    document.getElementById("wcAssetProgress").style.width = ((wcAsset.xp % 25) / 25 * 100) + "%";
+  }
+  drawBar();
+  document.getElementById("wcAssetHide").addEventListener("click", function () { wcAsset.hidden = true; bar.classList.add("wc-hidden"); toggle.style.display = "block"; });
+  toggle.addEventListener("click", function () { wcAsset.hidden = false; bar.classList.remove("wc-hidden"); toggle.style.display = "none"; });
+
+  function wcCellXY(cell) {
+    var row = (cell / COLS) | 0, col = cell - row * COLS;
+    return { x:(col + .5) * CELL, y:(row + .5) * CELL };
+  }
+  function wcCountryAt(cell) { var k = owner[cell]; return k >= 0 && countries[k] ? k : -1; }
+  function wcDamageAt(cell, radius, fraction) {
+    var center = wcCellXY(cell), hit = Object.create(null);
+    for (var n = 0; n < landList.length; n++) {
+      var c = landList[n], p = wcCellXY(c), dx = p.x-center.x, dy = p.y-center.y;
+      if (dx*dx + dy*dy <= radius*radius) {
+        var k = owner[c]; if (k >= 0 && countries[k]) hit[k] = 1;
+      }
+    }
+    Object.keys(hit).forEach(function (key) {
+      var C = countries[Number(key)];
+      if (!C) return;
+      C.pop = Math.max(.01, C.pop * (1 - fraction));
+      if (typeof C.gdp === "number") C.gdp = Math.max(.01, C.gdp * (1 - fraction * .65));
+    });
+    return Object.keys(hit).length;
+  }
+  function wcEffect(type, cell, radius, duration) {
+    var p = wcCellXY(cell);
+    wcAsset.effects.push({type:type,x:p.x,y:p.y,radius:radius,t:performance.now(),duration:duration||9000,seed:Math.random()*1000});
+    if (wcAsset.effects.length > 40) wcAsset.effects.shift();
+  }
+  function wcCountryCell(k) {
+    var C = countries[k]; if (!C || !C.cells) return -1;
+    var x = C.sx / C.cells, y = C.sy / C.cells;
+    var c = Math.max(0,Math.min(COLS-1,Math.round(x))), r = Math.max(0,Math.min(ROWS-1,Math.round(y)));
+    var best = -1, bd = Infinity;
+    for (var n=0;n<landList.length;n++) { var i=landList[n]; if(owner[i]!==k)continue; var rr=(i/COLS)|0,cc=i-rr*COLS,d=(cc-x)*(cc-x)+(rr-y)*(rr-y);if(d<bd){bd=d;best=i;} }
+    return best;
+  }
+  function wcUseAsset(cell) {
+    var id = wcAsset.selected;
+    if (!id || cell < 0 || !land[cell]) return false;
+    var k = wcCountryAt(cell), now = performance.now(), count = 0;
+    if (id === "populationUp" || id === "populationDown") {
+      if (k < 0) return true;
+      var C = countries[k], delta = id === "populationUp" ? 1.05 : .95;
+      C.pop = Math.max(.01, C.pop * delta); if (typeof C.gdp === "number") C.gdp = Math.max(.01, C.gdp * (id === "populationUp" ? 1.02 : .98));
+      wcEffect(id === "populationUp" ? "plus" : "minus", cell, CELL*5, 2600);
+      wcSay(C.name + " population " + (id === "populationUp" ? "+5%" : "−5%")); wcAddXP(50); wcAsset.selected = null; drawBar(); return true;
+    }
+    if (id === "nuclearDuel") {
+      if (k < 0) return true;
+      if (wcAsset.firstCountry < 0) { wcAsset.firstCountry = k; wcSay("FIRST COUNTRY: " + countries[k].name + " — choose the second country."); return true; }
+      if (k === wcAsset.firstCountry) { wcSay("Choose a different second country."); return true; }
+      var a = wcCountryCell(wcAsset.firstCountry), b = wcCountryCell(k);
+      if (a >= 0 && b >= 0) { launchRocket(a,b,false,false,countries[wcAsset.firstCountry].side||1,0,1800); launchRocket(b,a,false,false,countries[k].side||2,250,1800); wcEffect("nuclear",b,CELL*8,6000); }
+      wcSay("NUCLEAR CONFRONTATION: " + countries[wcAsset.firstCountry].name + " ↔ " + countries[k].name + " — borders unchanged.");
+      wcAsset.firstCountry=-1;wcAsset.selected=null;wcAddXP(100);drawBar();return true;
+    }
+    if (id === "tsar") {
+      if (wcAsset.firstCountry < 0) { if (k < 0) return true; wcAsset.firstCountry = k; wcSay("SOURCE: " + countries[k].name + " — click the exact impact point."); return true; }
+      var source = wcCountryCell(wcAsset.firstCountry); if (source < 0) source = cell;
+      launchRocket(source,cell,false,false,countries[wcAsset.firstCountry].side||1,0,1500);
+      count = wcDamageAt(cell,CELL*12,.12); wcEffect("tsar",cell,CELL*15,15000);
+      wcSay("LARGE IMPACT EFFECT — population affected in " + count + " country/countries.");
+      wcAsset.firstCountry=-1;wcAsset.selected=null;wcAddXP(100);drawBar();return true;
+    }
+    if (id === "meteor") {
+      wcEffect("meteor",cell,CELL*11,12000); count=wcDamageAt(cell,CELL*7,.06);
+      wcSay("METEOR STRIKE — impact at selected map point; " + count + " country/countries affected.");
+    } else if (id === "storm" || id === "tornado" || id === "volcano") {
+      var rad = id === "storm" ? CELL*8 : id === "tornado" ? CELL*5 : CELL*6;
+      wcEffect(id,cell,rad,id === "tornado" ? 13000 : 11000); count=wcDamageAt(cell,rad,id === "storm" ? .025 : id === "tornado" ? .035 : .045);
+      wcSay((id === "storm" ? "STORM" : id === "tornado" ? "TORNADO" : "VOLCANIC ERUPTION") + " at clicked point — " + count + " country/countries affected.");
+    } else if (["tree","building","tower","statue"].indexOf(id)>=0) {
+      var p = wcCellXY(cell); wcAsset.objects.push({id:id,x:p.x,y:p.y,t:now}); if(wcAsset.objects.length>300)wcAsset.objects.shift();
+      wcSay(id.toUpperCase() + " placed at clicked map position.");
+    } else return false;
+    wcAsset.selected=null;wcAddXP(75);drawBar();return true;
+  }
+
+  var oldMapClick = onMapClick;
+  onMapClick = function (i) {
+    if (Number(MW_SELECTED_SCENARIO) === 2026 && phase !== "war" && phase !== "over" && wcAsset.selected && wcUseAsset(i)) return;
+    oldMapClick.apply(this, arguments);
+  };
+
+  var oldRender = render;
+  render = function () {
+    oldRender.apply(this, arguments);
+    // Asset Bar is available only in the 2026 scenario before the war starts.
+    var active = Number(MW_SELECTED_SCENARIO) === 2026 && phase !== "war" && phase !== "over";
+    bar.style.display = active ? "block" : "none";
+    if (!active) { toggle.style.display = "none"; return; }
+    var now = performance.now();
+    ctx.save(); ctx.setTransform(view.z,0,0,view.z,view.x,view.y);
+    wcAsset.effects = wcAsset.effects.filter(function(e){return now-e.t<e.duration;});
+    wcAsset.effects.forEach(function(e){
+      var age=now-e.t, p=age/e.duration, pulse=1+0.12*Math.sin(age/120), r=e.radius*pulse;
+      ctx.save(); ctx.globalAlpha=Math.max(0,1-p*.8);
+      if(e.type==="meteor"){
+        var fall=Math.min(1,age/1050), mx=e.x-r*.9*(1-fall), my=e.y-r*1.8*(1-fall);
+        ctx.strokeStyle="rgba(255,205,105,.9)";ctx.lineWidth=Math.max(2,CELL*.16);ctx.beginPath();ctx.moveTo(mx-r*.32,my-r*.65);ctx.lineTo(mx,my);ctx.stroke();
+      }
+      if(e.type==="meteor"||e.type==="tsar"||e.type==="nuclear"){
+        var rr=r*(.35+p*.65),g=ctx.createRadialGradient(e.x,e.y,2,e.x,e.y,rr);
+        g.addColorStop(0,"rgba(255,245,190,.95)");g.addColorStop(.18,"rgba(255,130,45,.82)");g.addColorStop(.48,"rgba(70,65,62,.65)");g.addColorStop(1,"rgba(20,24,28,0)");ctx.fillStyle=g;ctx.beginPath();ctx.arc(e.x,e.y,rr,0,Math.PI*2);ctx.fill();
+        for(var j=0;j<7;j++){var a=e.seed+j*2.399,dist=rr*(.3+(j%3)*.18);ctx.fillStyle="rgba(35,35,35,"+(0.28*(1-p))+")";ctx.beginPath();ctx.arc(e.x+Math.cos(a)*dist,e.y+Math.sin(a)*dist,rr*(.08+(j%2)*.035),0,Math.PI*2);ctx.fill();}
+      }else if(e.type==="storm"){
+        ctx.strokeStyle="rgba(160,210,255,.75)";ctx.lineWidth=2/view.z;for(var s=0;s<5;s++){ctx.beginPath();ctx.arc(e.x,e.y,r*(.35+s*.13),0,Math.PI*2);ctx.stroke();}
+        ctx.fillStyle="rgba(70,100,130,.24)";ctx.beginPath();ctx.arc(e.x,e.y,r*.8,0,Math.PI*2);ctx.fill();
+      }else if(e.type==="tornado"){
+        var driftX=e.x+Math.sin(age/950+e.seed)*r*.75, driftY=e.y+Math.cos(age/1250+e.seed)*r*.22;
+        ctx.strokeStyle="rgba(205,225,235,.8)";ctx.lineWidth=3/view.z;for(var t=0;t<5;t++){ctx.beginPath();ctx.ellipse(driftX+Math.sin(age/180+t)*r*.12,driftY,r*(.18+t*.07),r*(.65-t*.08),0,0,Math.PI*2);ctx.stroke();}
+      }else if(e.type==="volcano"){
+        ctx.fillStyle="rgba(55,45,42,.35)";ctx.beginPath();ctx.arc(e.x,e.y,r*.7,0,Math.PI*2);ctx.fill();ctx.strokeStyle="rgba(255,105,25,.85)";ctx.lineWidth=3/view.z;ctx.beginPath();ctx.arc(e.x,e.y,r*(.25+.05*Math.sin(age/100)),0,Math.PI*2);ctx.stroke();
+      }else if(e.type==="plus"||e.type==="minus"){
+        ctx.font="bold "+(CELL*2.2)+"px Arial";ctx.textAlign="center";ctx.fillStyle=e.type==="plus"?"#68ff9b":"#ff6969";ctx.fillText(e.type==="plus"?"+5%":"−5%",e.x,e.y-r*(.2+p));
+      }
+      ctx.restore();
+    });
+    wcAsset.objects.forEach(function(o){ctx.font=(CELL*1.8)+"px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(o.id==="tree"?"🌳":o.id==="building"?"🏢":o.id==="tower"?"🗼":"🗿",o.x,o.y);});
+    ctx.restore();
+    if(Date.now()>wcAsset.toastUntil)toast.classList.remove("show");
+  };
+
+  var oldReset = resetToSetup;
+  resetToSetup = function(){
+    var r=oldReset.apply(this,arguments);wcAsset.selected=null;wcAsset.firstCountry=-1;wcAsset.effects=[];wcAsset.objects=[];wcAsset.xp=0;wcAsset.level=1;wcAsset.hidden=false;bar.classList.remove("wc-hidden");toggle.style.display="none";drawBar();return r;
+  };
+  console.log("World Conquest in-game Asset Bar enabled.");
 })();
